@@ -73,6 +73,22 @@ async function ensureCloneNow(inst, info = {}) {
 function clearFirstRun(id) { const i = store.get(id); if (i && (i.firstRunUrls || []).length) store.update(id, { firstRunUrls: [] }); }
 const storeUrls = (exts) => (exts || []).map((e) => chromeext.STORE_URL(e.id));
 
+/** Recolorea un PNG al tono del color del clon (conserva transparencia y luminosidad). */
+function tintPng(buf, hex) {
+  const img = nativeImage.createFromBuffer(buf); const { width, height } = img.getSize();
+  const bm = Buffer.from(img.toBitmap()); const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '')); if (!m) return buf;
+  const n = parseInt(m[1], 16); const r0 = ((n >> 16) & 255) / 255, g0 = ((n >> 8) & 255) / 255, b0 = (n & 255) / 255;
+  const mx0 = Math.max(r0, g0, b0), mn0 = Math.min(r0, g0, b0); let h = 0; const d0 = mx0 - mn0;
+  if (d0) { h = mx0 === r0 ? ((g0 - b0) / d0) % 6 : mx0 === g0 ? (b0 - r0) / d0 + 2 : (r0 - g0) / d0 + 4; h = (h * 60 + 360) % 360; }
+  for (let i = 0; i < bm.length; i += 4) { // BGRA
+    const b = bm[i] / 255, g = bm[i + 1] / 255, r = bm[i + 2] / 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b); const l = (mx + mn) / 2; const d = mx - mn;
+    const sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1)); const c = (1 - Math.abs(2 * l - 1)) * Math.max(sat, d0 ? 0.55 : 0); const x = c * (1 - Math.abs(((h / 60) % 2) - 1)); const mm = l - c / 2;
+    const [rr, gg, bb] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+    bm[i] = Math.round((bb + mm) * 255); bm[i + 1] = Math.round((gg + mm) * 255); bm[i + 2] = Math.round((rr + mm) * 255);
+  }
+  return nativeImage.createFromBitmap(bm, { width, height }).toPNG();
+}
+
 /** Perfil de Chrome elegido para el clon (null = perfil nuevo y vacío con sesión aparte). */
 function pickChromeProfile(dir) {
   if (!dir || dir === '__new') return null;
@@ -91,7 +107,7 @@ async function launchChromeProfile(id) {
     // Segunda copia de Claude (otra cuenta) en el mismo perfil: se regenera desde la extensión instalada y se carga al abrir.
     const src = chromeext.pickVersionDir(path.join(ud, prof.dir, 'Extensions', claudeclone.ORIGINAL_ID));
     if (src) {
-      loadExt = claudeclone.buildSecondCopy(src, path.join(root(), 'claude-copies', id)).dir;
+      loadExt = claudeclone.buildSecondCopy(src, path.join(root(), 'claude-copies', id), 'Claude (2)', (buf) => tintPng(buf, inst.color)).dir;
       // Chrome reciente ignora --load-extension: si la copia aún no está cargada en el perfil, se abre chrome://extensions y se deja la carpeta lista.
       if (!chromeext.profileHasUnpacked(ud, prof.dir, loadExt)) needsLoad = true;
     }
