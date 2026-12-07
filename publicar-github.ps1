@@ -9,7 +9,10 @@ param([string]$Repo = 'clone-to', [switch]$Private, [string]$Tag = 'v1.0.0', [sw
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 function Paso($t) { Write-Host "`n== $t" -ForegroundColor Cyan }
-function Run($exe, [string[]]$a) { & $exe @a; if ($LASTEXITCODE -ne 0) { throw "Fallo: $exe $($a -join ' ') (codigo $LASTEXITCODE)" } }
+# Ejecuta un comando y muestra su salida (git/gh escriben el progreso por stderr, que en PowerShell 5.1 no debe cortar el script); falla solo si el codigo de salida no es 0.
+function Run($exe, [string[]]$a) { $p = $ErrorActionPreference; $ErrorActionPreference = 'Continue'; try { & $exe @a 2>&1 | ForEach-Object { "$_" } } finally { $ErrorActionPreference = $p }; if ($LASTEXITCODE -ne 0) { throw "Fallo: $exe $($a -join ' ') (codigo $LASTEXITCODE)" } }
+# Ejecuta un comando solo para saber si funciona (sin que su salida de error detenga el script) y devuelve true/false.
+function Ok($exe, [string[]]$a) { $p = $ErrorActionPreference; $ErrorActionPreference = 'Continue'; try { & $exe @a 2>&1 | Out-Null; return ($LASTEXITCODE -eq 0) } finally { $ErrorActionPreference = $p } }
 function RefrescaPath { $env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User') }
 
 Paso 'Comprobando herramientas'
@@ -22,8 +25,7 @@ if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
 }
 
 Paso 'Iniciando sesion en GitHub'
-& gh auth status *> $null
-if ($LASTEXITCODE -ne 0) { Run gh @('auth','login','--hostname','github.com','--git-protocol','https','--web') }
+if (-not (Ok gh @('auth','status'))) { Run gh @('auth','login','--hostname','github.com','--git-protocol','https','--web') }
 Run gh @('auth','setup-git')
 $user = (& gh api user --jq .login).Trim()
 Write-Host "Sesion iniciada como: $user"
@@ -37,13 +39,11 @@ if (-not (Test-Path '.git')) { Run git @('init','-b','main') }
 if (-not (& git config user.name))  { Run git @('config','user.name','Matías Vásquez Gatica') }
 if (-not (& git config user.email)) { Run git @('config','user.email','matiasvasquezgatica@gmail.com') }
 Run git @('add','.')
-& git diff --cached --quiet
-if ($LASTEXITCODE -ne 0) { Run git @('commit','-m','Clone To') } else { Write-Host 'Nada nuevo que guardar.' }
+if (-not (Ok git @('diff','--cached','--quiet'))) { Run git @('commit','-m','Clone To') } else { Write-Host 'Nada nuevo que guardar.' }
 Run git @('branch','-M','main')
 
 Paso "Creando y subiendo el repositorio $user/$Repo"
-& gh repo view "$user/$Repo" *> $null
-if ($LASTEXITCODE -ne 0) {
+if (-not (Ok gh @('repo','view',"$user/$Repo"))) {
   $vis = if ($Private) { '--private' } else { '--public' }
   Run gh @('repo','create',"$user/$Repo",$vis,'--description','Run several accounts of the same app at once / Usa varias cuentas de la misma app','--source','.','--remote','origin')
 } elseif (-not (& git remote | Select-String -SimpleMatch 'origin')) {
@@ -53,8 +53,7 @@ Run git @('push','-u','origin','main')
 
 if (-not $SinVersion) {
   Paso "Publicando la version $Tag (compila los instaladores en GitHub)"
-  & git rev-parse -q --verify "refs/tags/$Tag" *> $null
-  if ($LASTEXITCODE -ne 0) { Run git @('tag',$Tag) }
+  if (-not (Ok git @('rev-parse','-q','--verify',"refs/tags/$Tag"))) { Run git @('tag',$Tag) }
   Run git @('push','origin',$Tag)
   Write-Host "`nListo. Los instaladores se compilan en unos 10-15 minutos."
   Write-Host "Progreso:  https://github.com/$user/$Repo/actions"
