@@ -11,6 +11,14 @@
 
 *Made by Matías Vásquez Gatica*
 
+<p>
+<a href="https://github.com/MatiasVasquez23/clone-to/releases/latest/download/Clone-To-Windows.exe"><img alt="Windows" src="https://img.shields.io/badge/Windows-Download%20%C2%B7%20Descargar-0078D4?style=for-the-badge&logo=windows&logoColor=white"></a>
+<a href="https://github.com/MatiasVasquez23/clone-to/releases/latest/download/Clone-To-macOS-AppleSilicon.dmg"><img alt="macOS (Apple silicon)" src="https://img.shields.io/badge/macOS%20%28Apple%20silicon%29-Download%20%C2%B7%20Descargar-000000?style=for-the-badge&logo=apple&logoColor=white"></a>
+<a href="https://github.com/MatiasVasquez23/clone-to/releases/latest/download/Clone-To-macOS-Intel.dmg"><img alt="macOS (Intel)" src="https://img.shields.io/badge/macOS%20%28Intel%29-Download%20%C2%B7%20Descargar-555555?style=for-the-badge&logo=apple&logoColor=white"></a>
+<a href="https://github.com/MatiasVasquez23/clone-to/releases/latest/download/Clone-To-Linux.AppImage"><img alt="Linux" src="https://img.shields.io/badge/Linux-Download%20%C2%B7%20Descargar-E95420?style=for-the-badge&logo=linux&logoColor=white"></a>
+</p>
+<sub>One click, no account needed · Un clic, sin cuenta · <a href="../../releases/latest">All downloads / Todas las descargas</a></sub>
+
 </div>
 
 ---
