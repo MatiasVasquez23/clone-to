@@ -62,6 +62,15 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { path: release, merge-multiple: true }
+      - name: Copias con nombre fijo (para los botones de descarga del README)
+        working-directory: release
+        run: |
+          cp Clone-To-*-Windows-Setup.exe        Clone-To-Windows.exe
+          cp Clone-To-*-macOS-arm64.dmg          Clone-To-macOS-AppleSilicon.dmg
+          cp Clone-To-*-macOS-x64.dmg            Clone-To-macOS-Intel.dmg
+          cp Clone-To-*-Linux-x86_64.AppImage    Clone-To-Linux.AppImage
+          cp Clone-To-*-Linux-amd64.deb          Clone-To-Linux.deb
+          ls -1
       - uses: softprops/action-gh-release@v2
         with:
           files: release/*
