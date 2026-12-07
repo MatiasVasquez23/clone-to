@@ -1,0 +1,257 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs'); const os = require('os'); const path = require('path');
+const { buildLaunch, splitArgs, dirsFor } = require('../src/core/launcher');
+const { Store } = require('../src/core/store');
+const { pngToIco } = require('../src/core/ico');
+const plist = require('../src/core/plist');
+const { cloneBundle, wrapperScript } = require('../src/core/macclone');
+const { createWindowsShortcut } = require('../src/core/shortcuts');
+const { describePath } = require('../src/core/discover');
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ct-'));
+const base = { id: 'abc123', appPath: '/Applications/Claude.app', execPath: '/Applications/Claude.app/Contents/MacOS/Claude', mode: 'electron', extraArgs: '' };
+
+test('splitArgs respeta comillas', () => {
+  assert.deepEqual(splitArgs('--a "b c" \'d e\' f'), ['--a', 'b c', 'd e', 'f']);
+  assert.deepEqual(splitArgs(''), []);
+});
+test('Windows + Electron: --user-data-dir propio y cwd del exe', () => {
+  const s = buildLaunch({ platform: 'win32', inst: { ...base, appPath: 'C:\\A\\claude.exe', execPath: 'C:\\A\\claude.exe' }, root: 'R', env: {} });
+  assert.equal(s.command, 'C:\\A\\claude.exe');
+  assert.ok(s.args[0].startsWith('--user-data-dir=') && s.args[0].includes('abc123'));
+});
+test('Windows + aislamiento: redirige APPDATA/LOCALAPPDATA/USERPROFILE', () => {
+  const s = buildLaunch({ platform: 'win32', inst: { ...base, mode: 'isolated', appPath: 'C:\\A\\x.exe', execPath: 'C:\\A\\x.exe' }, root: 'R', env: { PATH: 'p' } });
+  const d = dirsFor('R', 'abc123');
+  assert.equal(s.env.APPDATA, d.roaming); assert.equal(s.env.LOCALAPPDATA, d.local); assert.equal(s.env.USERPROFILE, d.home); assert.equal(s.env.PATH, 'p');
+  assert.deepEqual(s.args, []);
+});
+test('Windows MSIX: activa por AUMID con argumentos', () => {
+  const s = buildLaunch({ platform: 'win32', inst: { ...base, msix: { aumid: 'Pkg_x!App' }, appPath: null }, root: 'R', env: {} });
+  assert.equal(s.via, 'msix'); assert.equal(s.env.CLONETO_AUMID, 'Pkg_x!App'); assert.match(s.env.CLONETO_ARGS, /--user-data-dir=/);
+});
+test('macOS: open -n -a con --args; con clon abre el bundle clonado', () => {
+  let s = buildLaunch({ platform: 'darwin', inst: base, root: 'R', env: {} });
+  assert.equal(s.command, 'open'); assert.deepEqual(s.args.slice(0, 4), ['-n', '-a', base.appPath, '--args']);
+  s = buildLaunch({ platform: 'darwin', inst: { ...base, macClonePath: '/x/Claude 2.app' }, root: 'R', env: {} });
+  assert.deepEqual(s.args, ['-n', '/x/Claude 2.app']);
+  s = buildLaunch({ platform: 'darwin', inst: { ...base, mode: 'isolated' }, root: 'R', env: {} });
+  assert.equal(s.command, base.execPath); assert.equal(s.env.HOME, dirsFor('R', 'abc123').home);
+});
+test('argumentos extra se conservan', () => {
+  const s = buildLaunch({ platform: 'linux', inst: { ...base, appPath: '/x/y', execPath: '/x/y', extraArgs: '--foo "a b"' }, root: 'R', env: {} });
+  assert.deepEqual(s.args.slice(1), ['--foo', 'a b']);
+});
+test('Store: persiste, actualiza, borra y se recupera de JSON corrupto', () => {
+  const f = path.join(tmp(), 's.json'); let st = new Store(f);
+  st.add({ id: '1', name: 'a' }); st.update('1', { name: 'b' });
+  st = new Store(f); assert.equal(st.get('1').name, 'b');
+  assert.ok(st.remove('1')); assert.equal(new Store(f).list().length, 0);
+  fs.writeFileSync(f, '{roto'); st = new Store(f); assert.equal(st.list().length, 0);
+  assert.ok(fs.readdirSync(path.dirname(f)).some((n) => n.includes('corrupt')));
+});
+test('ICO: cabecera válida con PNG incrustado', () => {
+  const png = fs.readFileSync(path.join(__dirname, '..', 'assets', 'icon.png'));
+  const ico = pngToIco(png);
+  assert.equal(ico.readUInt16LE(2), 1); assert.equal(ico.readUInt32LE(14), png.length); assert.equal(ico.readUInt32LE(18), 22);
+  assert.ok(ico.slice(22).equals(png));
+});
+const fakeApp = (dir) => {
+  const app = path.join(dir, 'Foo.app'); fs.mkdirSync(path.join(app, 'Contents', 'MacOS'), { recursive: true }); fs.mkdirSync(path.join(app, 'Contents', 'Resources'), { recursive: true });
+  fs.writeFileSync(path.join(app, 'Contents', 'Info.plist'), `<?xml version="1.0"?><plist><dict><key>CFBundleExecutable</key><string>Foo</string><key>CFBundleIdentifier</key><string>com.foo.app</string><key>CFBundleName</key><string>Foo</string><key>CFBundleIconFile</key><string>foo</string></dict></plist>`);
+  fs.writeFileSync(path.join(app, 'Contents', 'MacOS', 'Foo'), '#!/bin/bash\necho original\n', { mode: 0o755 });
+  return app;
+};
+test('Mac: clonar bundle (wrapper, plist, icono) con herramientas simuladas', { skip: process.platform === 'win32' && 'prueba del flujo de Mac (script bash y rutas POSIX): solo corre en Mac/Linux' }, () => {
+  const d = tmp(); const app = fakeApp(d); const calls = [];
+  const dirs = dirsFor(path.join(d, 'data'), 'zz11');
+  const dest = cloneBundle({ appPath: app, destDir: path.join(d, 'out'), name: 'Foo · Work', id: 'zz11', mode: 'electron', dirs, extraArgs: [], iconPng: Buffer.from('png'),
+    tools: { copy: (s, t) => fs.cpSync(s, t, { recursive: true, verbatimSymlinks: true }), sign: (a) => calls.push(['sign', a]), icns: (png, out) => { calls.push(['icns', out]); fs.writeFileSync(out, 'icns'); } } });
+  assert.ok(dest.endsWith('Foo · Work.app'));
+  const exe = path.join(dest, 'Contents', 'MacOS', 'Foo');
+  assert.ok(fs.existsSync(exe + '.orig')); const w = fs.readFileSync(exe, 'utf8');
+  assert.match(w, /exec "\$DIR\/Foo\.orig" --user-data-dir='.*zz11\/profile'/); assert.ok((fs.statSync(exe).mode & 0o111) !== 0);
+  const k = plist.readKeys(path.join(dest, 'Contents', 'Info.plist'), ['CFBundleIdentifier', 'CFBundleName', 'CFBundleIconFile']);
+  assert.equal(k.CFBundleIdentifier, 'com.foo.app.cloneto.zz11'); assert.equal(k.CFBundleName, 'Foo · Work'); assert.equal(k.CFBundleIconFile, 'foo.icns');
+  assert.ok(fs.existsSync(path.join(dest, 'Contents', 'Resources', 'foo.icns'))); assert.deepEqual(calls.map((c) => c[0]), ['icns', 'sign']);
+  // el original no se modificó
+  assert.equal(fs.readFileSync(path.join(app, 'Contents', 'MacOS', 'Foo'), 'utf8'), '#!/bin/bash\necho original\n');
+});
+test('Mac: el wrapper generado ejecuta de verdad y pasa perfil y argumentos', { skip: process.platform === 'win32' && 'prueba del flujo de Mac (script bash y rutas POSIX): solo corre en Mac/Linux' }, () => {
+  const d = tmp(); const app = fakeApp(d);
+  fs.writeFileSync(path.join(app, 'Contents', 'MacOS', 'Foo'), '#!/bin/bash\necho "HOME=$HOME ARGS=$@"\n', { mode: 0o755 });
+  const dirs = dirsFor(path.join(d, 'data'), 'q1');
+  const dest = cloneBundle({ appPath: app, destDir: path.join(d, 'o'), name: 'W', id: 'q1', mode: 'isolated', dirs, extraArgs: ['--x', 'a b'], tools: { copy: (s, t) => fs.cpSync(s, t, { recursive: true }), sign() {}, icns() {} } });
+  const out = require('child_process').execFileSync(path.join(dest, 'Contents', 'MacOS', 'Foo'), ['extra'], { encoding: 'utf8' });
+  assert.ok(out.includes('HOME=' + dirs.home)); assert.ok(out.includes('--x a b extra'));
+  assert.ok(fs.existsSync(dirs.profile));
+});
+test('Windows: el acceso directo se pide con ruta, icono y argumentos correctos', () => {
+  const d = tmp(); let seen;
+  createWindowsShortcut({ lnkPath: path.join(d, 'Desk', 'X.lnk'), target: 'C:\\A\\claude.exe', args: '--user-data-dir="C:\\d"', iconPng: Buffer.from('png'), iconDir: path.join(d, 'i'), description: 'x',
+    run: (cmd, args, o) => { seen = { cmd, args, env: o.env }; fs.writeFileSync(path.join(d, 'Desk', 'X.lnk'), ''); } });
+  assert.equal(seen.cmd, 'powershell.exe'); assert.equal(seen.env.CT_TARGET, 'C:\\A\\claude.exe'); assert.equal(seen.env.CT_ARGS, '--user-data-dir="C:\\d"');
+  assert.match(seen.env.CT_ICON, /icon-\d+\.ico,0$/); assert.equal(fs.readdirSync(path.join(d, 'i')).filter((f) => f.endsWith('.ico')).length, 1);
+});
+test('describePath rechaza rutas inexistentes y carpetas', () => {
+  assert.throws(() => describePath('/no/existe', 'linux'));
+  assert.throws(() => describePath(tmp(), 'linux'), /ejecutable/);
+});
+
+test('Windows: regenerar el acceso directo reemplaza el icono (nombre nuevo) y no deja iconos viejos', () => {
+  const d = tmp(); const mk = () => createWindowsShortcut({ lnkPath: path.join(d, 'X.lnk'), target: 'C:\\a.exe', iconPng: Buffer.from('p'), iconDir: path.join(d, 'i'), run: () => fs.writeFileSync(path.join(d, 'X.lnk'), '') });
+  mk(); const first = fs.readdirSync(path.join(d, 'i'))[0]; const t = Date.now(); while (Date.now() === t) {} mk();
+  const now = fs.readdirSync(path.join(d, 'i')); assert.equal(now.length, 1); assert.notEqual(now[0], first);
+});
+
+/* ---- Windows: estrategias y verificación (con dependencias simuladas) ---- */
+const { strategies, launchWindows, hasSessionData } = require('../src/core/winlaunch');
+const msixInst = { id: 'm1', name: 'Claude 2', mode: 'electron', msix: { aumid: 'Claude_x!Claude' }, extraArgs: '' };
+test('estrategias MSIX: activar → exe aislado → exe directo; recuerda la última que funcionó', () => {
+  const info = { exe: 'C:\\WA\\Claude\\app\\Claude.exe', exeExists: true };
+  assert.deepEqual(strategies(msixInst, 'R', info).map((s) => s.name), ['exe-directo', 'activar-con-argumentos']);
+  assert.equal(strategies({ ...msixInst, winStrategy: 'activar-con-argumentos' }, 'R', info)[0].name, 'activar-con-argumentos');
+  const dx = strategies(msixInst, 'R', info)[0].spec;
+  assert.equal(dx.command, info.exe); assert.ok(dx.args[0].startsWith('--user-data-dir=')); assert.equal(dx.env.APPDATA, process.env.APPDATA);
+  assert.deepEqual(strategies({ ...msixInst, mode: 'isolated' }, 'R', info).map((s) => s.name), ['exe-directo-aislado']);
+  assert.deepEqual(strategies(msixInst, 'R', {}).map((s) => s.name), ['activar-con-argumentos']);
+  const dirsz = dirsFor('R', 'm1'); assert.equal(strategies({ ...msixInst, mode: 'isolated' }, 'R', info)[0].spec.env.APPDATA, dirsz.roaming);
+});
+test('estrategias app clásica y modo aislamiento', () => {
+  const c = { id: 'c1', name: 'X', mode: 'electron', execPath: 'C:\\X\\x.exe', appPath: 'C:\\X\\x.exe' };
+  assert.deepEqual(strategies(c, 'R').map((s) => s.name), ['perfil-propio', 'perfil-propio-aislado']);
+  assert.deepEqual(strategies({ ...c, mode: 'isolated' }, 'R').map((s) => s.name), ['aislamiento']);
+});
+test('hasSessionData reconoce la sesión real de Claude (Local Storage/Network sin Local State)', () => {
+  const r = tmp(); const d = dirsFor(r, 'q'); fs.mkdirSync(d.profile, { recursive: true }); assert.equal(hasSessionData(d), null);
+  for (const n of ['Cache', 'Crashpad', 'Local Storage', 'Network']) fs.mkdirSync(path.join(d.profile, n));
+  assert.equal(hasSessionData(d), 'perfil');
+});
+test('hasSessionData detecta sesión en perfil o en APPDATA redirigido', () => {
+  const r = tmp(); const d = dirsFor(r, 'z'); fs.mkdirSync(d.roaming, { recursive: true }); fs.mkdirSync(d.profile, { recursive: true });
+  assert.equal(hasSessionData(d), null);
+  fs.mkdirSync(path.join(d.roaming, 'Claude')); fs.writeFileSync(path.join(d.roaming, 'Claude', 'Local State'), '{}');
+  assert.equal(hasSessionData(d), 'roaming');
+});
+test('launchWindows: si la 1ª estrategia no escribe sesión propia, prueba la 2ª y la verifica', async () => {
+  const r = tmp(); const d = dirsFor(r, 'm1'); let calls = 0; const picked = []; const logs = [];
+  const deps = {
+    msixInfo: async () => ({ exe: 'C:\\WA\\Claude\\app\\Claude.exe', exeExists: true }),
+    launch: async () => { calls++; if (calls === 2) { fs.mkdirSync(path.join(d.profile, 'Local Storage'), { recursive: true }); } return { pid: 4000 + calls, exitedEarly: null }; },
+    findProcs: async () => (calls >= 2 ? [{ ProcessId: 777, Name: 'Claude.exe' }] : []),
+  };
+  const res = await launchWindows({ inst: msixInst, root: r, log: (m) => logs.push(m), setStrategy: (n) => picked.push(n), deps, timing: { settle: 400, noProc: 150, poll: 30 } });
+  assert.equal(res.strategy, 'activar-con-argumentos'); assert.deepEqual(picked, ['activar-con-argumentos']); assert.equal(res.pid, 777);
+  assert.ok(logs.some((l) => /NO verificado/.test(l)));
+});
+test('launchWindows: un clon ya abierto (bandeja) se relanza una vez para mostrar su ventana, sin error', async () => {
+  let launched = 0;
+  const deps = { msixInfo: async () => ({}), launch: async () => { launched++; return { pid: 1, exitedEarly: null }; }, findProcs: async () => [{ ProcessId: 55, Name: 'Claude.exe' }] };
+  const res = await launchWindows({ inst: msixInst, root: tmp(), log() {}, setStrategy() {}, deps });
+  assert.equal(launched, 1); assert.equal(res.already, true); assert.equal(res.pid, 55);
+});
+test('launchWindows: éxito a la primera con la sesión que realmente escribe Claude', async () => {
+  const r = tmp(); const d = dirsFor(r, 'm1'); const picked = [];
+  const deps = { msixInfo: async () => ({ exe: 'C:\\WA\\app\\Claude.exe', exeExists: true }), launch: async () => { fs.mkdirSync(path.join(d.profile, 'Network'), { recursive: true }); return { pid: 9, exitedEarly: null }; }, findProcs: async () => (fs.existsSync(path.join(d.profile, 'Network')) ? [{ ProcessId: 31 }] : []) };
+  const res = await launchWindows({ inst: msixInst, root: r, log() {}, setStrategy: (n) => picked.push(n), deps, timing: { settle: 400, noProc: 150, poll: 30 } });
+  assert.equal(res.strategy, 'exe-directo'); assert.deepEqual(picked, ['exe-directo']);
+});
+test('launchWindows: si ninguna estrategia funciona, error claro con el motivo de cada intento', async () => {
+  const deps = { msixInfo: async () => ({ exe: 'C:\\x\\Claude.exe', exeExists: true }), launch: async (spec) => { if (spec.via === 'direct') throw new Error('EACCES'); return { pid: 1, exitedEarly: null }; }, findProcs: async () => [] };
+  await assert.rejects(() => launchWindows({ inst: msixInst, root: tmp(), log() {}, setStrategy() {}, deps, timing: { settle: 200, noProc: 80, poll: 20 } }), /exe-directo: EACCES.*activar-con-argumentos: no apareció ningún proceso/s);
+});
+test('launchWindows: un proceso que se cierra enseguida (cede el control) cuenta como fallo', async () => {
+  const deps = { launch: async () => ({ pid: 9, exitedEarly: { code: 0 } }), findProcs: async () => [] };
+  await assert.rejects(() => launchWindows({ inst: { id: 'c', name: 'X', mode: 'electron', execPath: 'C:\\x.exe', appPath: 'C:\\x.exe' }, root: tmp(), log() {}, setStrategy() {}, deps }), /se cerró enseguida/);
+});
+
+test('Barra de tareas: el script del ayudante usa claves AppUserModel correctas y no usa parámetros inexistentes', () => {
+  const { TASKBAR_SCRIPT } = require('../src/core/winproc');
+  for (const piece of ['9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3', 'SetStr(ps, 5, aumid)', 'SetStr(ps, 2, rcmd)', 'SHGetPropertyStoreForWindow', 'WM_SETICON'.length ? '0x80' : '']) assert.ok(TASKBAR_SCRIPT.includes(piece), piece);
+  assert.ok(!/PackageFamilyName\s*\$/.test(TASKBAR_SCRIPT));
+  const { TASKBAR_SCRIPT: t2 } = require('../src/core/winproc'); assert.ok(t2.includes("Local\\\\CloneToTaskbar_") || t2.includes('CloneToTaskbar_'));
+});
+test('Ningún script de PowerShell usa Get-AppxPackage -PackageFamilyName (no existe)', () => {
+  for (const f of ['../src/core/winproc.js', '../src/core/icons.js']) assert.ok(!/Get-AppxPackage\s+-PackageFamilyName/.test(fs.readFileSync(path.join(__dirname, f), 'utf8')), f);
+});
+
+/* ---- Clon real de Windows (copia independiente del .exe) ---- */
+const { ensureWinClone, cloneExe } = require('../src/core/winclone');
+test('clon real: copia la carpeta, renombra el .exe, incrusta icono/nombre y es idempotente', async () => {
+  const d = tmp(); const src = path.join(d, 'WA', 'app'); fs.mkdirSync(src, { recursive: true });
+  fs.writeFileSync(path.join(src, 'Claude.exe'), 'EXE'); fs.mkdirSync(path.join(src, 'resources')); fs.writeFileSync(path.join(src, 'resources', 'app.asar'), 'ASAR');
+  const calls = []; const deps = { rcedit: 'rcedit.exe', copy: async (a, b) => { fs.cpSync(a, b, { recursive: true }); }, run: async (c, a) => { calls.push(a); } };
+  const inst = { id: 'k1', name: 'Claude SR' }; const png = Buffer.from('PNGDATA-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx');
+  const local = path.join(d, 'L');
+  const r1 = await ensureWinClone({ inst, srcExe: path.join(src, 'Claude.exe'), iconPng: png, localRoot: local, deps });
+  assert.equal(r1.action, 'creada'); assert.equal(r1.exe, cloneExe(local, inst)); assert.ok(r1.exe.endsWith('Claude SR.exe'));
+  assert.ok(fs.existsSync(r1.exe)); assert.ok(!fs.existsSync(path.join(local, 'apps', 'k1', 'Claude.exe')));
+  assert.ok(fs.existsSync(path.join(local, 'apps', 'k1', 'resources', 'app.asar')));
+  assert.equal(calls.length, 1); assert.ok(calls[0].includes('--set-icon')); assert.ok(calls[0].includes('Claude SR'));
+  assert.equal(fs.readFileSync(path.join(src, 'Claude.exe'), 'utf8'), 'EXE'); // el original no se toca
+  const r2 = await ensureWinClone({ inst, srcExe: path.join(src, 'Claude.exe'), iconPng: png, localRoot: local, deps });
+  assert.equal(r2.action, 'sin-cambios'); assert.equal(calls.length, 1);
+  const r3 = await ensureWinClone({ inst: { ...inst, name: 'Claude Rocket' }, srcExe: path.join(src, 'Claude.exe'), iconPng: png, localRoot: local, deps });
+  assert.equal(r3.action, 'actualizada'); assert.equal(r3.exe, r1.exe); assert.ok(fs.existsSync(r3.exe)); assert.equal(calls.length, 2); assert.ok(calls[1].includes('Claude Rocket'));
+  const r4 = await ensureWinClone({ inst: { ...inst, name: 'Claude Rocket' }, srcExe: path.join(src, 'Claude.exe'), iconPng: Buffer.from('OTHER-ICON-yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy'), localRoot: local, deps });
+  assert.equal(r4.action, 'actualizada'); assert.equal(calls.length, 3);
+});
+test('clon real: falla con mensaje claro si falta el original o rcedit', async () => {
+  const d = tmp();
+  await assert.rejects(() => ensureWinClone({ inst: { id: 'z', name: 'X' }, srcExe: path.join(d, 'no.exe'), localRoot: d }), /ejecutable original/);
+  fs.mkdirSync(path.join(d, 'S')); fs.writeFileSync(path.join(d, 'S', 'a.exe'), 'x');
+  await assert.rejects(() => ensureWinClone({ inst: { id: 'z', name: 'X' }, srcExe: path.join(d, 'S', 'a.exe'), localRoot: path.join(d, 'L'), deps: { rcedit: null, copy: async (a, b) => fs.cpSync(a, b, { recursive: true }) } }), /rcedit/);
+});
+
+test('estrategias: la copia independiente va primero y no la desplaza la estrategia recordada', () => {
+  const info = { exe: 'C:\\WA\\Claude\\app\\Claude.exe', exeExists: true, cloneExe: 'C:\\L\\apps\\m1\\Claude 2.exe' };
+  const l = strategies({ ...msixInst, winStrategy: 'activar-con-argumentos' }, 'R', info);
+  assert.equal(l[0].name, 'clon-independiente'); assert.equal(l[0].spec.command, info.cloneExe); assert.ok(l[0].spec.args[0].startsWith('--user-data-dir='));
+  assert.deepEqual(l.map((s) => s.name), ['clon-independiente', 'exe-directo', 'activar-con-argumentos']);
+});
+
+// ---- idiomas
+test('i18n: los catálogos tienen exactamente las mismas claves y los mismos {parámetros}', () => {
+  const { LOCALES } = require('../src/i18n');
+  const base = LOCALES.es; const ph = (s) => (String(s).match(/\{\w+\}/g) || []).sort().join();
+  for (const [code, d] of Object.entries(LOCALES)) {
+    assert.deepEqual(Object.keys(d).sort(), Object.keys(base).sort(), `claves distintas en ${code}`);
+    for (const k of Object.keys(base)) { assert.ok(String(d[k]).trim(), `${code}.${k} vacío`); assert.equal(ph(d[k]), ph(base[k]), `parámetros distintos en ${code}.${k}`); }
+  }
+});
+test('i18n: resolve sigue el idioma del sistema y respeta la elección', () => {
+  const i = require('../src/i18n');
+  assert.equal(i.resolve('auto', 'es-CL'), 'es'); assert.equal(i.resolve(undefined, 'es_ES'), 'es');
+  assert.equal(i.resolve('auto', 'en-US'), 'en'); assert.equal(i.resolve('auto', 'ja-JP'), 'en'); assert.equal(i.resolve('auto', ''), 'en');
+  assert.equal(i.resolve('en', 'es-CL'), 'en'); assert.equal(i.resolve('xx', 'es-CL'), 'es');
+});
+test('i18n: t() sustituye parámetros, cae al inglés y devuelve la clave si no existe', () => {
+  const i = require('../src/i18n'); const prev = i.getLang();
+  i.setLang('en'); assert.equal(i.t('toast.opened', { name: 'Claude' }), 'Claude opened');
+  i.setLang('es'); assert.equal(i.t('toast.opened', { name: 'Claude' }), 'Claude abierta');
+  assert.equal(i.t('no.existe'), 'no.existe'); assert.equal(i.setLang('zz'), 'en'); i.setLang(prev);
+});
+test('i18n: todas las claves T()/t() usadas en el código existen en el catálogo', () => {
+  const fs = require('fs'); const path = require('path'); const { LOCALES } = require('../src/i18n');
+  const files = ['src/renderer/app.js', 'src/main.js', ...fs.readdirSync(path.join(__dirname, '../src/core')).map((f) => 'src/core/' + f)];
+  const html = fs.readFileSync(path.join(__dirname, '../src/renderer/index.html'), 'utf8');
+  const used = new Set([...html.matchAll(/data-t(?:-aria)?="([\w.]+)"/g)].map((m) => m[1]));
+  for (const f of files) { const s = fs.readFileSync(path.join(__dirname, '..', f), 'utf8'); for (const m of s.matchAll(/\bT\('([\w.]+)'|\bt\('([\w.]+)'/g)) used.add(m[1] || m[2]); }
+  for (const k of used) assert.ok(k in LOCALES.es, 'falta la clave ' + k);
+  // una clave cuenta como usada si aparece entre comillas en el código (cubre T(cond ? 'a' : 'b'))
+  const src = files.map((f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')).join('\n') + html;
+  const unused = Object.keys(LOCALES.es).filter((k) => k !== '_name' && !src.includes(`'${k}'`) && !src.includes(`"${k}"`)); assert.deepEqual(unused, [], 'claves sin usar: ' + unused.join(', '));
+});
+
+test('Linux: el lanzador .desktop usa nombre, icono, perfil propio y escapa bien los argumentos', () => {
+  const fs = require('fs'); const os = require('os'); const path = require('path');
+  const { desktopEntry, writeLauncher, quoteExec } = require('../src/core/linuxdesktop');
+  assert.equal(quoteExec('/opt/Claude/claude'), '/opt/Claude/claude'); assert.equal(quoteExec('/home/a b/x'), '"/home/a b/x"'); assert.equal(quoteExec('50%'), '"50%%"'); assert.equal(quoteExec('a$b"c'), '"a\\$b\\"c"');
+  const e = desktopEntry({ name: 'Claude Trabajo', command: '/opt/Claude/claude', args: ['--user-data-dir=/home/u/.local/share/Clone To/profile'], icon: '/x/icon.png', workDir: '/opt/Claude' });
+  assert.match(e, /^\[Desktop Entry\]\nType=Application/); assert.match(e, /\nName=Claude Trabajo\n/); assert.match(e, /\nExec=\/opt\/Claude\/claude "--user-data-dir=\/home\/u\/\.local\/share\/Clone To\/profile"\n/); assert.match(e, /\nIcon=\/x\/icon\.png\n/);
+  const iso = desktopEntry({ name: 'X', command: '/bin/app', env: { HOME: '/h/x' } }); assert.match(iso, /\nExec=env HOME=\/h\/x \/bin\/app\n/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-desk-')); const f = writeLauncher({ id: 'ab12', name: 'X', command: '/bin/app', dir });
+  assert.equal(path.basename(f), 'clone-to-ab12.desktop'); if (process.platform !== 'win32') assert.ok(fs.statSync(f).mode & 0o100, 'ejecutable'); // Windows no tiene bit de ejecución
+});

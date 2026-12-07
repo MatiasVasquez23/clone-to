@@ -1,0 +1,116 @@
+'use strict';
+// Prueba de extremo a extremo: maneja la UI real de Clone To y abre dos instancias simultáneas de una app Electron.
+const { _electron: electron } = require('playwright-core');
+const fs = require('fs'); const os = require('os'); const path = require('path');
+const assert = require('assert/strict');
+
+const ROOT = path.join(__dirname, '..');
+const electronBin = require('electron');
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-e2e-'));
+const DATA = path.join(tmp, 'data'), OUT = path.join(tmp, 'probe-out');
+const probeSh = path.join(tmp, 'probe.sh');
+fs.writeFileSync(probeSh, `#!/bin/bash\nexec "${electronBin}" --no-sandbox "${path.join(__dirname, 'probe')}" "$@"\n`, { mode: 0o755 });
+const SHOT = path.join(__dirname, 'shots');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+let step = 0; const ok = (m) => console.log(`  ✔ ${++step}. ${m}`);
+
+(async () => {
+  const app = await electron.launch({ executablePath: electronBin, args: ['--no-sandbox', ROOT], env: { ...process.env, CLONETO_LANG: 'es', CLONETO_DATA: DATA, PROBE_OUT: OUT, CLONETO_TEST_APPS: JSON.stringify([{ id: probeSh, name: 'Probe App', path: probeSh, execPath: probeSh, electron: true, msix: null }]) } });
+  const page = await app.firstWindow();
+  const errors = []; page.on('pageerror', (e) => errors.push(String(e))); page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  await page.setViewportSize({ width: 1120, height: 740 }).catch(() => {});
+  await page.waitForFunction(() => window.__ready === true);
+  await page.screenshot({ path: `${SHOT}/01-vacio.png` }); ok('arranca y muestra el estado vacío');
+  assert.ok(await page.locator('.empty').isVisible());
+
+  async function crear(name, color, emoji) {
+    await page.locator('[data-act=new]').first().click();
+    await page.locator('.app-opt', { hasText: 'Probe App' }).click();
+    await page.locator('#fName').fill(name);
+    await page.locator(`.sw[data-v="${color}"]`).click();
+    assert.ok(await page.locator('#fHue').isVisible(), 'hay control de matiz con el icono original');
+    await page.locator('[data-act=style][data-v=badge]').click();
+    if (emoji) await page.locator(`.emoji-grid [data-v="${emoji}"]`).click();
+    await page.waitForTimeout(250);
+    return;
+  }
+  await crear('Probe · Trabajo', '#5b8cff', '💼');
+  await page.screenshot({ path: `${SHOT}/02-nuevo-clon.png` });
+  await page.locator('#fShort').uncheck();
+  await page.locator('#saveBtn').click();
+  await page.waitForSelector('.row');
+  await crear('Probe · Personal', '#ff6bb0', '🏠');
+  await page.locator('#fShort').uncheck();
+  await page.locator('#saveBtn').click();
+  await page.waitForFunction(() => document.querySelectorAll('.row').length === 2);
+  await page.waitForTimeout(1700);
+  await page.screenshot({ path: `${SHOT}/03-lista.png` }); ok('crea dos clones desde la UI (nombre, color, emoji)');
+
+  const store = JSON.parse(fs.readFileSync(path.join(DATA, 'clone-to.json'), 'utf8'));
+  assert.equal(store.instances.length, 2); assert.notEqual(store.instances[0].id, store.instances[1].id);
+  for (const i of store.instances) assert.ok(fs.existsSync(path.join(DATA, 'instances', i.id, 'icon.png')), 'icono guardado');
+  const png = fs.readFileSync(path.join(DATA, 'instances', store.instances[0].id, 'icon.png')); assert.equal(png.slice(1, 4).toString(), 'PNG'); ok('persisten en disco con su icono PNG');
+
+  // Abrir ambos
+  for (const n of ['Probe · Trabajo', 'Probe · Personal']) await page.locator('.row', { hasText: n }).locator('[data-act=launch]').click();
+  const deadline = Date.now() + 40000; let files = [];
+  while (Date.now() < deadline) { files = fs.existsSync(OUT) ? fs.readdirSync(OUT).filter((f) => f.endsWith('.json')) : []; if (files.length >= 2) break; await sleep(500); }
+  assert.equal(files.length, 2, 'se abrieron las dos instancias a la vez');
+  const infos = files.map((f) => JSON.parse(fs.readFileSync(path.join(OUT, f), 'utf8')));
+  assert.notEqual(infos[0].pid, infos[1].pid); assert.notEqual(infos[0].userData, infos[1].userData);
+  for (const inf of infos) { assert.ok(inf.userData.startsWith(path.join(DATA, 'instances'))); assert.ok(alive(inf.pid)); }
+  ok(`dos procesos simultáneos (pids ${infos.map((x) => x.pid).join(' y ')}), cada uno con su propio perfil`);
+  await sleep(2500);
+  for (const inf of infos) assert.ok(fs.existsSync(path.join(inf.userData, 'Local Storage')) || fs.existsSync(path.join(inf.userData, 'Preferences')), 'el perfil se escribió en su carpeta');
+  ok('cada sesión escribió datos solo en su carpeta de perfil');
+
+  // Segundo "Abrir" de una ya abierta
+  await page.locator('.row', { hasText: 'Probe · Trabajo' }).locator('[data-act=launch]').click();
+  await page.waitForSelector('.toast:has-text("Probe · Trabajo abierta")'); ok('Abrir sobre un clon ya abierto responde con normalidad (sin aviso de "ya abierta")');
+  await page.waitForSelector('.tag.live'); await page.screenshot({ path: `${SHOT}/04-abiertas.png` });
+
+  // Editar
+  await page.locator('.row', { hasText: 'Probe · Personal' }).locator('[data-act=edit]').click();
+  await page.locator('#fName').fill('Probe · Familia'); await page.locator('#saveBtn').click();
+  await page.waitForSelector('.row:has-text("Probe · Familia")'); ok('editar nombre actualiza la lista');
+
+  // Duplicar y eliminar con datos
+  await page.locator('.row', { hasText: 'Probe · Familia' }).locator('[data-act=menu]').click();
+  await page.locator('#menu [data-act=dup]').click();
+  await page.waitForSelector('.row:has-text("(copia)")'); ok('duplicar crea una copia');
+  const copyId = await page.locator('.row:has-text("(copia)")').getAttribute('data-id');
+  await page.locator('.row:has-text("(copia)") [data-act=menu]').click(); await page.locator('#menu [data-act=del]').click();
+  await page.screenshot({ path: `${SHOT}/05-eliminar.png` });
+  await page.locator('#cfChk').check(); await page.locator('#confirm .btn.danger').click();
+  await page.waitForFunction(() => ![...document.querySelectorAll('.row')].some((r) => r.textContent.includes('(copia)')));
+  assert.ok(!fs.existsSync(path.join(DATA, 'instances', copyId))); ok('eliminar con "borrar datos" quita la carpeta del clon');
+
+  // Ajustes + tema claro
+  await page.locator('[data-nav=settings]').click(); await page.locator('[data-act=theme][data-v=light]').click();
+  await page.screenshot({ path: `${SHOT}/06-ajustes-claro.png` });
+  await page.locator('[data-act=theme][data-v=dark]').click(); await page.locator('[data-nav=clones]').click(); ok('ajustes y cambio de tema');
+
+  // Idioma: español por defecto (CLONETO_LANG=es) → cambiar a inglés → volver a automático
+  assert.equal(await page.locator('html').getAttribute('lang'), 'es');
+  await page.locator('[data-nav=settings]').click();
+  assert.ok(await page.locator('h1', { hasText: 'Ajustes' }).isVisible());
+  await page.locator('#fLang').selectOption('en');
+  await page.waitForSelector('h1:has-text("Settings")');
+  assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+  assert.ok(await page.locator('[data-nav=clones]', { hasText: 'My clones' }).isVisible(), 'el menú lateral se traduce');
+  assert.ok(await page.locator('.brand-sub', { hasText: 'Several accounts, one app' }).isVisible(), 'el texto fijo del HTML se traduce');
+  await page.locator('[data-nav=clones]').click();
+  assert.ok(await page.locator('.row', { hasText: 'Opened' }).first().isVisible(), 'los textos de la lista se traducen');
+  await page.screenshot({ path: `${SHOT}/07-ingles.png` });
+  await page.locator('.row', { hasText: 'Probe · Trabajo' }).locator('[data-act=edit]').click();
+  assert.ok(await page.locator('#drawerTitle', { hasText: 'Edit clone' }).isVisible()); await page.locator('[data-act=close]').first().click();
+  await page.locator('[data-nav=settings]').click(); await page.locator('#fLang').selectOption('auto');
+  await page.waitForSelector('h1:has-text("Ajustes")'); await page.locator('[data-nav=clones]').click();
+  ok('idioma: español → inglés (menú, textos fijos, lista, panel) → automático');
+
+  assert.deepEqual(errors, [], 'sin errores en consola: ' + errors.join(' | ')); ok('sin errores en la consola de la interfaz');
+  for (const inf of infos) { try { process.kill(inf.pid); } catch {} }
+  await app.close();
+  console.log('\nE2E OK'); process.exit(0);
+})().catch((e) => { console.error('\nE2E FALLÓ:', e); process.exit(1); });

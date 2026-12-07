@@ -1,0 +1,364 @@
+'use strict';
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, nativeImage, Menu } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const crypto = require('crypto');
+const { execFile } = require('child_process');
+const { Store } = require('./core/store');
+const { buildLaunch, launch, dirsFor, splitArgs } = require('./core/launcher');
+const { discoverApps, describePath } = require('./core/discover');
+const { createWindowsShortcut, prepareIcon, cleanupIcons } = require('./core/shortcuts');
+const { pngToIco } = require('./core/ico');
+const { extractIcon } = require('./core/icons');
+const { launchWindows } = require('./core/winlaunch');
+const { findProcs, startTaskbarHelper, msixInfo } = require('./core/winproc');
+const winclone = require('./core/winclone');
+const linuxdesktop = require('./core/linuxdesktop');
+const i18n = require('./i18n');
+const { t } = i18n;
+
+const BUILD = '2026-12-07.15';
+app.setName('Clone To');
+if (process.platform === 'win32') app.setAppUserModelId('com.madebypro.cloneto'); // identidad propia de Clone To: ningún acceso de un clon puede confundirse con ella
+if (process.env.CLONETO_DATA) app.setPath('userData', process.env.CLONETO_DATA);
+
+const isWin = process.platform === 'win32';
+const isMac = process.platform === 'darwin';
+const launchIdx = process.argv.indexOf('--launch');
+const headlessLaunchId = launchIdx > -1 ? process.argv[launchIdx + 1] : null;
+
+let win = null;
+let store = null;
+const running = new Map(); // id -> pid (solo lanzamientos directos, donde el proceso es el de la app)
+let discoverCache = null;
+
+const root = () => app.getPath('userData');
+const iconFile = (id) => path.join(dirsFor(root(), id).base, 'icon.png');
+function logLine(m) { try { fs.appendFileSync(path.join(root(), 'launch.log'), `${new Date().toISOString()} ${m}\n`); } catch {} }
+const macAppsDir = () => path.join(os.homedir(), 'Applications', 'Clone To');
+
+function toView(i) {
+  let iconDataUrl = null;
+  try { iconDataUrl = 'data:image/png;base64,' + fs.readFileSync(iconFile(i.id)).toString('base64'); } catch {}
+  return { ...i, iconDataUrl, running: running.has(i.id), dataDir: dirsFor(root(), i.id).base };
+}
+
+function notifyStatus(id) { if (win && !win.isDestroyed()) win.webContents.send('inst:status', { id, running: running.has(id) }); }
+
+const localRoot = () => path.join(process.env.LOCALAPPDATA || path.join(app.getPath('home'), 'AppData', 'Local'), 'Clone To');
+function iconPng256(id) { try { return nativeImage.createFromBuffer(fs.readFileSync(iconFile(id))).resize({ width: 256, height: 256, quality: 'best' }).toPNG(); } catch { return null; } }
+/** Windows: deja lista la copia independiente de la app (su propio .exe con tu icono y nombre). */
+const cloneJobs = new Map(); // id -> promesa en curso (evita copiar dos veces a la vez)
+function ensureClone(inst, info = {}) {
+  if (!isWin || inst.mode === 'isolated') return Promise.resolve(null);
+  if (cloneJobs.has(inst.id)) return cloneJobs.get(inst.id);
+  const job = ensureCloneNow(inst, info).finally(() => cloneJobs.delete(inst.id));
+  cloneJobs.set(inst.id, job);
+  return job;
+}
+async function ensureCloneNow(inst, info = {}) {
+  const srcExe = inst.msix ? info.exe : (inst.execPath || inst.appPath);
+  if (!srcExe) return null;
+  const r = await winclone.ensureWinClone({ inst, srcExe, iconPng: iconPng256(inst.id), localRoot: localRoot(), log: logLine });
+  if (store.get(inst.id) && store.get(inst.id).winCloneExe !== r.exe) store.update(inst.id, { winCloneExe: r.exe });
+  return r;
+}
+
+async function doLaunch(id) {
+  const inst = store.get(id);
+  if (!inst) throw new Error(t('main.noInstance'));
+  if (!fs.existsSync(inst.appPath || '') && !inst.msix) throw new Error(t('main.appMissing', { path: inst.appPath }));
+  if (running.has(id) && process.platform !== 'win32') return { already: true, pid: running.get(id) };
+  if (isWin) {
+    logLine(`LANZAR ${inst.name} (Windows${inst.msix ? ', MSIX ' + inst.msix.aumid : ''})`);
+    try {
+      const r = await launchWindows({ inst, root: root(), log: logLine, deps: { ensureClone }, setStrategy: (n) => store.update(id, { winStrategy: n }) });
+      store.update(id, { lastLaunched: Date.now() });
+      try { launchTaskbarHelper(store.get(id) || inst); } catch (e) { logLine('  ayudante de barra de tareas no iniciado: ' + e.message); }
+      running.set(id, r.pid); notifyStatus(id);
+      const iv = setInterval(async () => { const p = await findProcs(r.baseDir); if (!p.length) { clearInterval(iv); running.delete(id); notifyStatus(id); } }, 8000);
+      return { pid: r.pid, strategy: r.strategy, already: !!r.already };
+    } catch (e) { logLine('  ERROR ' + e.message); throw e; }
+  }
+  const spec = buildLaunch({ platform: process.platform, inst, root: root() });
+  logLine(`LANZAR ${inst.name} [${spec.via}] ${spec.command} ${spec.args.join(' ').slice(0, 400)}`);
+  let r;
+  try { r = await launch(spec, () => { running.delete(id); notifyStatus(id); }); }
+  catch (e) { logLine('  ERROR ' + e.message); throw e; }
+  if (r.exitedEarly) {
+    logLine(`  La app terminó a los pocos segundos (código ${r.exitedEarly.code}).`);
+    throw new Error(t('main.exitedEarly', { code: r.exitedEarly.code }));
+  }
+  logLine(`  OK pid ${r.pid}`);
+  if (spec.via === 'direct') { running.set(id, r.pid); notifyStatus(id); }
+  store.update(id, { lastLaunched: Date.now() });
+  return { pid: r.pid, warnings: spec.warnings };
+}
+
+function runMacClone(inst, iconPng, replace) {
+  return new Promise((resolve, reject) => {
+    const payload = {
+      appPath: inst.appPath, destDir: macAppsDir(), name: inst.name, id: inst.id, mode: inst.mode,
+      dirs: dirsFor(root(), inst.id), extraArgs: splitArgs(inst.extraArgs || ''), iconPngB64: iconPng ? iconPng.toString('base64') : null, replace: replace || null,
+    };
+    execFile(process.execPath, [path.join(__dirname, 'core', 'macclone-cli.js'), JSON.stringify(payload)], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, maxBuffer: 8 * 1024 * 1024, timeout: 15 * 60 * 1000 }, (err, out) => {
+      let r = null; try { r = JSON.parse(out || '{}'); } catch {}
+      if (r && r.ok) resolve(r.dest); else reject(new Error((r && r.error) || (err && err.message) || t('main.cloneFail')));
+    });
+  });
+}
+
+/** Identidad propia en la barra de tareas: icono del clon, agrupación aparte y "anclar" con su icono. */
+function launchTaskbarHelper(inst) {
+  const d = dirsFor(root(), inst.id);
+  try { fs.writeFileSync(path.join(d.base, 'show.flag'), String(Date.now())); } catch {}
+  let png = null; try { png = fs.readFileSync(iconFile(inst.id)); } catch {}
+  if (!png) return;
+  const ico = path.join(d.base, 'taskbar.ico');
+  fs.writeFileSync(ico, pngToIco(nativeImage.createFromBuffer(png).resize({ width: 256, height: 256, quality: 'best' }).toPNG()));
+  const self = process.execPath; const dev = !app.isPackaged;
+  const relaunch = (inst.winCloneExe && fs.existsSync(inst.winCloneExe)) ? `"${inst.winCloneExe}" --user-data-dir="${d.profile}"` : `"${self}" ${dev ? `"${app.getAppPath()}" ` : ''}--launch ${inst.id}`;
+  startTaskbarHelper({ id: inst.id, base: d.base, ico, name: inst.name, appName: inst.appName, relaunchCmd: relaunch, log: logLine });
+}
+
+function winShortcutTargets(inst) {
+  const d = dirsFor(root(), inst.id);
+  if (inst.winCloneExe && fs.existsSync(inst.winCloneExe)) {
+    // La copia independiente es una aplicación por sí sola: el acceso directo la abre a ella, sin pasar por Clone To.
+    return { target: inst.winCloneExe, args: [`--user-data-dir="${d.profile}"`, ...splitArgs(inst.extraArgs || '').map((a) => (/\s/.test(a) ? `"${a}"` : a))].join(' '), workDir: path.dirname(inst.winCloneExe) };
+  }
+  const direct = inst.mode === 'electron' && !inst.msix && inst.appPath;
+  if (direct) {
+    return { target: inst.appPath, args: [`--user-data-dir="${d.profile}"`, ...splitArgs(inst.extraArgs || '').map((a) => (/\s/.test(a) ? `"${a}"` : a))].join(' '), workDir: path.dirname(inst.appPath) };
+  }
+  const self = process.execPath;
+  const dev = !app.isPackaged;
+  return { target: self, args: `${dev ? `"${app.getAppPath()}" ` : ''}--launch ${inst.id}`, workDir: path.dirname(self) };
+}
+
+async function makeShortcuts(inst) {
+  const made = [];
+  if (isWin) {
+    try {
+      if (inst.mode !== 'isolated' && !(await findProcs(dirsFor(root(), inst.id).base)).length) {
+        await ensureClone(inst, inst.msix ? await msixInfo(inst.msix.aumid) : {});
+        inst = store.get(inst.id) || inst;
+      }
+    } catch (e) { logLine('  Copia independiente no preparada para el acceso directo: ' + e.message); }
+    const desktop = app.getPath('desktop');
+    const start = path.join(process.env.APPDATA || app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+    const t = winShortcutTargets(inst);
+    let png = null; try { png = fs.readFileSync(iconFile(inst.id)); } catch {}
+    if (png) { const ni = nativeImage.createFromBuffer(png); png = ni.resize({ width: 256, height: 256, quality: 'best' }).toPNG(); }
+    const safe = inst.name.replace(/[\\/:*?"<>|]/g, '').trim() || 'Clon';
+    const prev = inst.shortcuts || [];
+    const iconDir = path.join(dirsFor(root(), inst.id).base, 'shortcut');
+    const sharedIco = png ? prepareIcon(png, iconDir) : null; // un solo icono para todos los accesos de esta pasada
+    for (const dir of [desktop, start]) {
+      const wanted = path.join(dir, safe + '.lnk');
+      const old = prev.find((p) => path.dirname(p).toLowerCase() === dir.toLowerCase());
+      // Si el clon cambió de nombre, se renombra el acceso existente; nunca se crea uno aparte.
+      if (old && old.toLowerCase() !== wanted.toLowerCase() && fs.existsSync(old) && !fs.existsSync(wanted)) { try { fs.renameSync(old, wanted); } catch {} }
+      made.push(createWindowsShortcut({ lnkPath: wanted, target: t.target, args: t.args, workDir: t.workDir, iconPng: png, iconDir, icoPath: sharedIco, description: `${inst.name} (Clone To)`, aumid: 'MadeBy.CloneTo.' + inst.id, log: logLine }));
+    }
+    if (sharedIco) cleanupIcons(iconDir, sharedIco);
+  } else if (isMac) {
+    let png = null; try { png = fs.readFileSync(iconFile(inst.id)); } catch {}
+    const dest = await runMacClone(inst, png, inst.macClonePath);
+    store.update(inst.id, { macClonePath: dest });
+    made.push(dest);
+  } else {
+    // Linux: lanzador .desktop con el nombre e icono del clon (menú de aplicaciones; se puede anclar al dock).
+    const spec = buildLaunch({ platform: process.platform, inst, root: root() });
+    const env = {}; for (const [k, v] of Object.entries(spec.env)) if (process.env[k] !== v) env[k] = v;
+    made.push(linuxdesktop.writeLauncher({ id: inst.id, name: inst.name, comment: `${inst.appName} (Clone To)`, command: spec.command, args: spec.args, env, icon: fs.existsSync(iconFile(inst.id)) ? iconFile(inst.id) : undefined, workDir: spec.cwd }));
+  }
+  // Elimina accesos antiguos que ya no corresponden (p. ej. el de la carpeta «Clone To» del menú Inicio): nunca quedan duplicados.
+  for (const o of (inst.shortcuts || [])) { if (!made.some((m) => m.toLowerCase() === o.toLowerCase()) && /\.lnk$/i.test(o)) { try { fs.rmSync(o, { force: true }); } catch {} } }
+  store.update(inst.id, { shortcuts: Array.from(new Set(made)) });
+  return made;
+}
+
+function cleanName(s) { return String(s || '').trim().slice(0, 60); }
+function writeIcon(id, dataUrl) {
+  if (!dataUrl) return;
+  const m = /^data:image\/png;base64,(.+)$/.exec(dataUrl);
+  if (!m) return;
+  const f = iconFile(id);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, Buffer.from(m[1], 'base64'));
+}
+
+// Idioma efectivo: el elegido en Ajustes, o el del sistema si está en «Automático».
+function applyLanguage() {
+  const l = i18n.setLang(i18n.resolve(store && store.settings().language, process.env.CLONETO_LANG || app.getLocale()));
+  if (win && !win.isDestroyed()) win.webContents.send('i18n:changed', l);
+  return l;
+}
+
+function registerIpc() {
+  const h = (ch, fn) => ipcMain.handle(ch, async (_e, ...a) => { try { return { ok: true, data: await fn(...a) }; } catch (e) { return { ok: false, error: String(e && e.message || e) }; } });
+
+  h('app:info', () => ({ platform: process.platform, version: app.getVersion(), build: BUILD, dataDir: root(), arch: process.arch }));
+  h('settings:get', () => store.settings());
+  h('settings:set', (p) => {
+    if (p && p.language !== undefined && p.language !== 'auto' && !i18n.LOCALES[p.language]) p = { ...p, language: 'auto' };
+    const s = store.setSettings(p); nativeTheme.themeSource = s.theme === 'light' ? 'light' : 'dark'; applyLanguage(); return s;
+  });
+  h('i18n:get', () => ({ lang: i18n.getLang(), dict: i18n.dictFor(), languages: i18n.available() }));
+  h('open:external', (url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
+
+  h('apps:discover', async (force) => {
+    if (!discoverCache || force) {
+      discoverCache = await discoverApps();
+      if (process.env.CLONETO_TEST_APPS) { try { discoverCache = [...JSON.parse(process.env.CLONETO_TEST_APPS), ...discoverCache]; } catch {} }
+    }
+    return discoverCache;
+  });
+  h('apps:icon', async (a) => {
+    if (!a) return null;
+    const hi = await extractIcon(a, logLine);
+    if (hi) return hi;
+    if (!a.path) return null;
+    try { const ni = await app.getFileIcon(a.path, { size: 'large' }); return ni.isEmpty() ? null : ni.toDataURL(); } catch { return null; }
+  });
+  h('log:path', () => path.join(root(), 'launch.log'));
+  h('apps:browse', async () => {
+    const r = await dialog.showOpenDialog(win, isMac
+      ? { title: t('main.dlg.pickApp'), defaultPath: '/Applications', properties: ['openFile'], filters: [{ name: t('main.dlg.apps'), extensions: ['app'] }] }
+      : { title: t('main.dlg.pickExe'), properties: ['openFile'], filters: isWin ? [{ name: t('main.dlg.exes'), extensions: ['exe'] }, { name: t('main.dlg.all'), extensions: ['*'] }] : [] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    return describePath(r.filePaths[0]);
+  });
+  h('logo:pick', async () => {
+    const r = await dialog.showOpenDialog(win, { title: t('main.dlg.pickLogo'), properties: ['openFile'], filters: [{ name: t('main.dlg.images'), extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'ico', 'svg'] }] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const f = r.filePaths[0];
+    if (fs.statSync(f).size > 12 * 1024 * 1024) throw new Error(t('main.logoBig'));
+    const ext = path.extname(f).slice(1).toLowerCase();
+    const mime = ext === 'svg' ? 'image/svg+xml' : ext === 'jpg' ? 'image/jpeg' : ext === 'ico' ? 'image/x-icon' : 'image/' + ext;
+    return `data:${mime};base64,${fs.readFileSync(f).toString('base64')}`;
+  });
+
+  h('inst:list', () => store.list().map(toView));
+
+  h('inst:create', async (p) => {
+    const name = cleanName(p.name);
+    if (!name) throw new Error(t('main.needName'));
+    const a = p.app;
+    if (!a || (!a.path && !a.msix)) throw new Error(t('main.pickApp'));
+    const mode = p.mode === 'isolated' ? 'isolated' : 'electron';
+    const id = crypto.randomBytes(4).toString('hex');
+    const inst = {
+      id, name, appName: a.name, appPath: a.path || null, execPath: a.execPath || a.path || null, msix: a.msix || null, bundleId: a.bundleId || '',
+      mode, extraArgs: String(p.extraArgs || '').trim(), color: p.color || '#3fd6b5', emoji: p.emoji || '', iconStyle: p.iconStyle || 'original', hue: Number(p.hue) || 0, notes: String(p.notes || '').slice(0, 500),
+      createdAt: Date.now(), lastLaunched: null, shortcuts: [],
+    };
+    const d = dirsFor(root(), id);
+    for (const k of Object.values(d)) fs.mkdirSync(k, { recursive: true });
+    writeIcon(id, p.iconPng);
+    store.add(inst);
+    let shortcutError = null;
+    if (p.makeShortcut) { try { await makeShortcuts(store.get(id)); } catch (e) { shortcutError = String(e.message || e); } }
+    return { inst: toView(store.get(id)), shortcutError };
+  });
+
+  h('inst:update', async (id, p) => {
+    const cur = store.get(id);
+    if (!cur) throw new Error(t('main.noInstance'));
+    const patch = {};
+    if (p.name !== undefined) { patch.name = cleanName(p.name); if (!patch.name) throw new Error(t('main.nameEmpty')); }
+    if (p.iconStyle) patch.iconStyle = String(p.iconStyle); if (p.hue !== undefined) patch.hue = Number(p.hue) || 0;
+    for (const k of ['color', 'emoji', 'notes', 'extraArgs']) if (p[k] !== undefined) patch[k] = k === 'notes' ? String(p[k]).slice(0, 500) : String(p[k]);
+    if (p.mode) patch.mode = p.mode === 'isolated' ? 'isolated' : 'electron';
+    if (p.iconPng) writeIcon(id, p.iconPng);
+    store.update(id, patch);
+    let shortcutError = null;
+    const after = store.get(id);
+    if ((after.shortcuts || []).length || after.macClonePath) {
+      try {
+        await makeShortcuts(store.get(id));
+      } catch (e) { shortcutError = String(e.message || e); }
+    }
+    return { inst: toView(store.get(id)), shortcutError };
+  });
+
+  h('inst:duplicate', (id) => {
+    const cur = store.get(id);
+    if (!cur) throw new Error(t('main.noInstance'));
+    const nid = crypto.randomBytes(4).toString('hex');
+    const copy = { ...cur, id: nid, name: cleanName(cur.name + ' (copia)'), createdAt: Date.now(), lastLaunched: null, shortcuts: [], macClonePath: undefined };
+    for (const k of Object.values(dirsFor(root(), nid))) fs.mkdirSync(k, { recursive: true });
+    try { fs.copyFileSync(iconFile(id), iconFile(nid)); } catch {}
+    store.add(copy);
+    return toView(copy);
+  });
+
+  h('inst:remove', async (id, opts = {}) => {
+    const cur = store.get(id);
+    if (!cur) return true;
+    const pid = running.get(id);
+    if (pid) throw new Error(t('main.closeFirst'));
+    for (const s of cur.shortcuts || []) { try { fs.rmSync(s, { recursive: true, force: true }); } catch {} }
+    if (opts.deleteData) { try { fs.rmSync(dirsFor(root(), id).base, { recursive: true, force: true }); } catch {} }
+    else { try { fs.rmSync(iconFile(id), { force: true }); } catch {} }
+    try { fs.rmSync(path.join(localRoot(), 'apps', id), { recursive: true, force: true }); } catch {}
+    store.remove(id);
+    return true;
+  });
+
+  h('inst:launch', (id) => doLaunch(id));
+  h('inst:openData', async (id) => { const d = dirsFor(root(), id).base; fs.mkdirSync(d, { recursive: true }); const r = await shell.openPath(d); if (r) throw new Error(r); return true; });
+  h('inst:reveal', (id) => { const i = store.get(id); const t = (i && (i.macClonePath || i.appPath)) || null; if (t) shell.showItemInFolder(t); return true; });
+  h('inst:shortcut', async (id) => {
+    const i = store.get(id);
+    if (!i) throw new Error(t('main.noInstance'));
+    return makeShortcuts(store.get(id));
+  });
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1120, height: 740, minWidth: 900, minHeight: 620, show: false,
+    backgroundColor: '#0d1114', title: 'Clone To', autoHideMenuBar: true,
+    icon: path.join(__dirname, '..', 'assets', 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
+  });
+  win.once('ready-to-show', () => win.show());
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.on('closed', () => { win = null; });
+}
+
+async function boot() {
+  store = new Store(path.join(root(), 'clone-to.json'));
+  applyLanguage();
+  logLine(`ARRANQUE Clone To ${app.getVersion()} build ${BUILD} (${process.platform})`);
+  if (headlessLaunchId) {
+    try { await doLaunch(headlessLaunchId); } catch (e) { dialog.showErrorBox('Clone To', String(e.message || e)); }
+    setTimeout(() => app.quit(), 800);
+    return;
+  }
+  nativeTheme.themeSource = store.settings().theme === 'light' ? 'light' : 'dark';
+  registerIpc();
+  if (!isMac) Menu.setApplicationMenu(null);
+  createWindow();
+  // Una vez por versión: regenera los accesos directos de Windows (icono nuevo con nombre único + refresco de caché de iconos).
+  if (isWin) {
+    for (const i of store.list()) {
+      if (i.shortcuts && i.shortcuts.length && i.shortcutsBuild !== BUILD) {
+        makeShortcuts(i).then(() => { store.update(i.id, { shortcutsBuild: BUILD }); logLine('Accesos directos de «' + i.name + '» regenerados con el icono actual'); }).catch((e) => logLine('Accesos directos no regenerados: ' + e.message));
+      }
+    }
+  }
+}
+
+if (!headlessLaunchId && !app.requestSingleInstanceLock()) { app.quit(); }
+else {
+  app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+  app.whenReady().then(boot);
+  app.on('window-all-closed', () => { if (!headlessLaunchId) app.quit(); });
+  app.on('activate', () => { if (!win && store && !headlessLaunchId) createWindow(); });
+}

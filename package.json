@@ -1,0 +1,103 @@
+{
+  "name": "clone-to",
+  "productName": "Clone To",
+  "version": "1.0.0",
+  "description": "Clone apps on your desktop to run several accounts at once (Windows, macOS, Linux). / Clona aplicaciones para usar varias cuentas a la vez.",
+  "author": {
+    "name": "Matías Vásquez Gatica",
+    "email": "matiasvasquezgatica@gmail.com"
+  },
+  "license": "MIT",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/unit.test.js",
+    "test:e2e": "xvfb-run -a node test/e2e.js",
+    "selftest": "electron scripts/selftest.js",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac",
+    "dist:linux": "electron-builder --linux",
+    "dist": "electron-builder",
+    "test:all": "npm test && npm run test:e2e"
+  },
+  "build": {
+    "appId": "com.madebypro.cloneto",
+    "productName": "Clone To",
+    "copyright": "Made by Matías Vásquez Gatica",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json",
+      "LICENSE"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.png",
+      "artifactName": "Clone-To-${version}-Windows-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "shortcutName": "Clone To"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "category": "public.app-category.utilities",
+      "icon": "assets/icon.png",
+      "identity": null,
+      "artifactName": "Clone-To-${version}-macOS-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "assets/icon.png",
+      "category": "Utility",
+      "maintainer": "Matías Vásquez Gatica <matiasvasquezgatica@gmail.com>",
+      "synopsis": "Clone apps to run several accounts at once",
+      "artifactName": "Clone-To-${version}-Linux-${arch}.${ext}"
+    },
+    "asarUnpack": [
+      "assets/tools/**"
+    ],
+    "artifactName": "Clone-To-${version}-${os}-${arch}.${ext}"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.65.2"
+  },
+  "keywords": [
+    "clone",
+    "multi-account",
+    "electron",
+    "claude",
+    "slack",
+    "discord"
+  ]
+}

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clone To</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="shell">
+  <aside class="side" data-t-aria="nav.aria" aria-label="Navigation">
+    <div class="brand">
+      <img src="../../assets/icon.png" alt="" class="brand-mark" width="34" height="34">
+      <div><div class="brand-name">Clone To</div><div class="brand-sub" data-t="brand.sub"></div></div>
+    </div>
+    <nav class="nav">
+      <button class="nav-item" data-nav="clones" aria-current="page"><span data-i="layers"></span><span data-t="nav.clones"></span><span class="count" id="navCount">0</span></button>
+      <button class="nav-item" data-nav="settings"><span data-i="sliders"></span><span data-t="nav.settings"></span></button>
+    </nav>
+    <div class="side-foot">
+      <div class="credit">Made by <strong>Matías Vásquez Gatica</strong></div>
+      <div class="ver" id="verLabel"></div>
+    </div>
+  </aside>
+  <main class="main" id="main" tabindex="-1"></main>
+</div>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" hidden></aside>
+<div class="menu" id="menu" role="menu" hidden></div>
+<dialog id="confirm" class="confirm" aria-labelledby="confirmTitle"></dialog>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>
