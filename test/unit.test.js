@@ -414,13 +414,14 @@ test('segunda copia de Claude: se adapta y marca el inicio de sesión', () => {
   const src = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-src-')); const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ct-out-')), 'c');
   fs.mkdirSync(path.join(src, 'assets'));
   fs.writeFileSync(path.join(src, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Claude', version: '1.0.1', key: 'K', update_url: 'u', commands: { a: { suggested_key: { default: 'Ctrl+E' } } }, content_scripts: [{ js: ['assets/panel-zoom-keys.ts-loader-x.js'], matches: ['https://claude.ai/*'] }, { js: ['assets/c.js'], matches: ['https://claude.ai/*'] }] }));
-  fs.writeFileSync(path.join(src, 'assets', 'earlyRequests-x.js'), 'x=1;u=`${t.oauth.AUTHORIZE_URL}?${c.toString()}`;chrome.tabs.create({url:u})};');
+  fs.writeFileSync(path.join(src, 'assets', 'earlyRequests-x.js'), 'x=1;u=`${t.oauth.AUTHORIZE_URL}?${c.toString()}`;chrome.tabs.create({url:u})};'); fs.writeFileSync(path.join(src, 'assets', 'boot-x.js'), 'var yx="https://claude.ai/cic/new?surface=cic_sidepanel";');
   const r = cc.buildSecondCopy(src, out);
   const m = JSON.parse(fs.readFileSync(path.join(r.dir, 'manifest.json'), 'utf8'));
   assert.equal(m.key, undefined); assert.equal(m.update_url, undefined); assert.equal(m.commands.a.suggested_key, undefined);
   assert.ok(!m.content_scripts.some((c) => c.js.some((j) => /panel-zoom/.test(j))));
   assert.equal(m.content_scripts.at(-1).world, 'MAIN');
   assert.match(fs.readFileSync(path.join(r.dir, 'assets', 'earlyRequests-x.js'), 'utf8'), /&ct_ext=\$\{chrome\.runtime\.id\}`;chrome\.tabs\.create/);
+  assert.match(fs.readFileSync(path.join(r.dir, 'assets', 'boot-x.js'), 'utf8'), /cic_sidepanel&ct_ext=\$\{chrome\.runtime\.id\}/);
   assert.throws(() => cc.buildSecondCopy(src.replace('ct-src-', 'ct-src-') , out) && fs.writeFileSync(path.join(src, 'assets', 'earlyRequests-x.js'), 'nada') || cc.buildSecondCopy(src, out), /cambi/);
   const spec = ce.buildProfileLaunch({ platform: 'win32', appPath: 'C:\\chrome.exe', profileDir: 'Profile 1', loadExt: 'C:\\x' });
   assert.ok(spec.args.includes('--load-extension=C:\\x'));

@@ -23,11 +23,9 @@ const SHIM_SRC = `(() => {
     let target = new URLSearchParams(location.search).get(KEY);
     try { if (target) sessionStorage.setItem(KEY, target); else target = sessionStorage.getItem(KEY); } catch (e) {}
     if (!target || !/^[a-p]{32}$/.test(target) || !(window.chrome && chrome.runtime && chrome.runtime.sendMessage)) return;
-    const orig = chrome.runtime.sendMessage.bind(chrome.runtime);
-    chrome.runtime.sendMessage = function (...a) {
-      if (a[0] === ORIG && a[1] && a[1].type === 'oauth_redirect') a[0] = target;
-      return orig(...a);
-    };
+    const sm = chrome.runtime.sendMessage.bind(chrome.runtime);
+    chrome.runtime.sendMessage = function (...a) { if (a[0] === ORIG) a[0] = target; return sm(...a); };
+    if (chrome.runtime.connect) { const cn = chrome.runtime.connect.bind(chrome.runtime); chrome.runtime.connect = function (...a) { if (a[0] === ORIG) a[0] = target; return cn(...a); }; }
   } catch (e) {}
 })();
 `;
@@ -62,7 +60,7 @@ function buildSecondCopy(srcDir, outDir, label = 'Claude (2)', tint = null) {
   m.description = 'Segunda sesión de Claude in Chrome (copia creada por Clone To)';
   if (m.commands) for (const c of Object.values(m.commands)) delete c.suggested_key;
   m.content_scripts = (m.content_scripts || []).filter((c) => !(c.js || []).some((j) => /panel-zoom-keys/.test(j)));
-  m.content_scripts.push({ js: [SHIM], matches: ['https://claude.ai/*', 'https://*.claude.ai/*'], run_at: 'document_start', world: 'MAIN' });
+  m.content_scripts.push({ js: [SHIM], matches: ['https://claude.ai/*', 'https://*.claude.ai/*'], run_at: 'document_start', world: 'MAIN', all_frames: true });
   fs.writeFileSync(path.join(outDir, SHIM), SHIM_SRC);
   fs.writeFileSync(path.join(outDir, BOOT), BOOT_SRC);
   const ldr = path.join(outDir, 'service-worker-loader.js');
@@ -77,7 +75,14 @@ function buildSecondCopy(srcDir, outDir, label = 'Claude (2)', tint = null) {
     if (!re.test(code)) continue;
     fs.writeFileSync(f, code.replace(re, (_, a, b) => a + '&ct_ext=${chrome.runtime.id}' + b)); patched++;
   }
-  if (patched !== 1) throw new Error('Esta versión de la extensión de Claude cambió y la copia no se pudo adaptar.');
+  // El panel lateral incrusta claude.ai: se marca esa URL con el ID de la copia para que la página hable con la copia y no con la original.
+  let panel = 0;
+  for (const f of walk(path.join(outDir, 'assets')).filter((p) => p.endsWith('.js'))) {
+    const code = fs.readFileSync(f, 'utf8'); const needle = '"https://claude.ai/cic/new?surface=cic_sidepanel"';
+    if (!code.includes(needle)) continue;
+    fs.writeFileSync(f, code.split(needle).join('`https://claude.ai/cic/new?surface=cic_sidepanel&ct_ext=${chrome.runtime.id}`')); panel++;
+  }
+  if (patched !== 1 || panel < 1) throw new Error('Esta versión de la extensión de Claude cambió y la copia no se pudo adaptar.');
 
   fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(m, null, 2));
   return { dir: outDir, version: m.version };
