@@ -425,3 +425,11 @@ test('segunda copia de Claude: se adapta y marca el inicio de sesión', () => {
   const spec = ce.buildProfileLaunch({ platform: 'win32', appPath: 'C:\\chrome.exe', profileDir: 'Profile 1', loadExt: 'C:\\x' });
   assert.ok(spec.args.includes('--load-extension=C:\\x'));
 });
+
+test('detecta la extensión sin empaquetar cargada en el perfil', () => {
+  const fs = require('fs'); const os = require('os'); const path = require('path'); const ce = require('../src/core/chromeext');
+  const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-ud-')); fs.mkdirSync(path.join(ud, 'Default'));
+  assert.equal(ce.profileHasUnpacked(ud, 'Default', 'C:\\a\\b'), false);
+  fs.writeFileSync(path.join(ud, 'Default', 'Secure Preferences'), JSON.stringify({ extensions: { settings: { x: { path: 'c:\\a\\b\\' } } } }));
+  assert.equal(ce.profileHasUnpacked(ud, 'Default', 'C:\\a\\b'), true);
+});

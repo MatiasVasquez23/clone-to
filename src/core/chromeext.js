@@ -162,9 +162,20 @@ function profileHasExt(userData, profileDir, id) {
  * urls: páginas de la tienda de las extensiones que se quieren agregar.
  */
 function buildProfileLaunch({ platform = process.platform, appPath, profileDir, urls = [], loadExt = '' }) {
-  const args = [`--profile-directory=${profileDir}`, '--no-default-browser-check', ...(loadExt ? ['--disable-features=DisableLoadExtensionCommandLineSwitch', `--load-extension=${loadExt}`] : []), ...urls.filter((u) => /^https:\/\/chromewebstore\.google\.com\/detail\/[a-p]{32}$/.test(u))];
+  const args = [`--profile-directory=${profileDir}`, '--no-default-browser-check', ...(loadExt ? ['--disable-features=DisableLoadExtensionCommandLineSwitch', `--load-extension=${loadExt}`] : []), ...urls.filter((u) => u === 'chrome://extensions' || /^https:\/\/chromewebstore\.google\.com\/detail\/[a-p]{32}$/.test(u))];
   const command = platform === 'darwin' && /\.app\/?$/i.test(appPath) ? path.join(appPath, 'Contents', 'MacOS', 'Google Chrome') : appPath;
   return { command, args };
 }
 
-module.exports = { pickVersionDir, profileHasExt, buildProfileLaunch, isChromeApp, chromeUserData, listProfiles, readExtensions, parseExtensionId, cleanSelection, chromeArgs, STORE_URL, ID_RE, FLAGS };
+/** ¿El perfil tiene cargada (modo desarrollador) la extensión sin empaquetar de esa carpeta? */
+function profileHasUnpacked(userData, profileDir, dir) {
+  const norm = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  for (const f of ['Secure Preferences', 'Preferences']) {
+    const j = readJson(path.join(userData, profileDir, f));
+    const st = j && j.extensions && j.extensions.settings;
+    if (st) for (const v of Object.values(st)) if (v && norm(v.path) === norm(dir)) return true;
+  }
+  return false;
+}
+
+module.exports = { profileHasUnpacked, pickVersionDir, profileHasExt, buildProfileLaunch, isChromeApp, chromeUserData, listProfiles, readExtensions, parseExtensionId, cleanSelection, chromeArgs, STORE_URL, ID_RE, FLAGS };

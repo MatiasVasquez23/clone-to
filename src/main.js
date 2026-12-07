@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, nativeImage, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, nativeTheme, nativeImage, Menu, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -86,21 +86,25 @@ async function launchChromeProfile(id) {
   const prof = chromeext.listProfiles(ud).find((x) => x.dir === inst.chromeProfile.dir);
   if (!prof) throw new Error(t('main.chromeProfileGone', { name: inst.chromeProfile.name }));
   const missing = (inst.chromeExts || []).filter((e) => !chromeext.profileHasExt(ud, prof.dir, e.id));
-  let loadExt = '';
+  let loadExt = ''; let needsLoad = false;
   if (inst.claudeSecond) {
     // Segunda copia de Claude (otra cuenta) en el mismo perfil: se regenera desde la extensión instalada y se carga al abrir.
     const src = chromeext.pickVersionDir(path.join(ud, prof.dir, 'Extensions', claudeclone.ORIGINAL_ID));
-    if (src) { loadExt = claudeclone.buildSecondCopy(src, path.join(root(), 'claude-copies', id)).dir; if (!missing.length) logLine('  copia de Claude lista: ' + loadExt); }
+    if (src) {
+      loadExt = claudeclone.buildSecondCopy(src, path.join(root(), 'claude-copies', id)).dir;
+      // Chrome reciente ignora --load-extension: si la copia aún no está cargada en el perfil, se abre chrome://extensions y se deja la carpeta lista.
+      if (!chromeext.profileHasUnpacked(ud, prof.dir, loadExt)) { needsLoad = true; try { clipboard.writeText(loadExt); shell.openPath(loadExt); } catch {} }
+    }
     else if (!missing.some((e) => e.id === claudeclone.ORIGINAL_ID)) missing.push({ id: claudeclone.ORIGINAL_ID });
   }
-  const spec = chromeext.buildProfileLaunch({ platform: process.platform, appPath: inst.execPath || inst.appPath, profileDir: prof.dir, urls: missing.map((e) => chromeext.STORE_URL(e.id)), loadExt });
+  const spec = chromeext.buildProfileLaunch({ platform: process.platform, appPath: inst.execPath || inst.appPath, profileDir: prof.dir, urls: [...missing.map((e) => chromeext.STORE_URL(e.id)), ...(needsLoad ? ['chrome://extensions'] : [])], loadExt });
   logLine(`LANZAR ${inst.name} [perfil de Chrome ${prof.dir}] ${spec.args.join(' ').slice(0, 300)}`);
   await new Promise((resolve, reject) => {
     const child = spawn(spec.command, spec.args, { detached: true, stdio: 'ignore' });
     child.once('error', reject); child.once('spawn', () => { child.unref(); resolve(); });
   });
   store.update(id, { lastLaunched: Date.now(), firstRunUrls: [] });
-  return { profile: prof.dir, allInstalled: !missing.length, copyDir: loadExt };
+  return { profile: prof.dir, allInstalled: !missing.length, copyDir: loadExt, needsLoad };
 }
 
 async function doLaunch(id) {

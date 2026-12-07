@@ -220,6 +220,7 @@ module.exports = {
   'ext.second.label': 'Add a second copy of the Claude extension',
   'ext.second.sub': 'Creates a copy of the Claude extension that loads next to the original in the same profile, so you can sign in with another account (for example your work one) at the same time. The copy updates itself when the original updates. Always open it from «Configure» or «Open» on this clone.',
   'toast.secondOpened': 'Chrome opened with the second Claude copy. Find it in the extensions menu as “Claude (2)” and sign in with the other account. If Chrome was already open on that profile, close it completely and press «Configure» again.',
+  'toast.secondLoad': "One step Chrome does not allow to automate (only once): on the extensions page that opened, turn on “Developer mode” (top right), click “Load unpacked” and pick the folder that opened (its path is already copied: Ctrl+V). “Claude (2)” will appear; pin it and sign in with the other account.",
   'toast.extInstalled': 'Chrome opened in that profile. The extension is already installed: open it from its icon (in the extensions menu) and sign in with that profile\'s account.',
   'toast.extOpened': 'Done: in Chrome, press “Add to Chrome” on the extensions that profile does not have yet.',
   'toast.extHint': "Opening Chrome in that profile: on each extension's page press “Add to Chrome” if it is not there yet and sign in with the account you want.",
