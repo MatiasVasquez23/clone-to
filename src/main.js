@@ -210,7 +210,10 @@ function applyLanguage() {
 // Actualizador: solo en la app instalada. Windows y AppImage se actualizan solos; macOS y .deb avisan y abren la descarga.
 function setupUpdater() {
   let autoUpdater;
-  if (app.isPackaged) { try { ({ autoUpdater } = require('electron-updater')); autoUpdater.logger = { info: (m) => logLine('Actualizador: ' + m), warn: (m) => logLine('Actualizador: ' + m), error: (m) => logLine('Actualizador: ' + m), debug() {} }; } catch (e) { logLine('Actualizador no disponible: ' + e.message); } }
+  if (app.isPackaged) { try { ({ autoUpdater } = require('electron-updater')); autoUpdater.logger = { info: (m) => logLine('Actualizador: ' + m), warn: (m) => logLine('Actualizador: ' + m), error: (m) => logLine('Actualizador: ' + m), debug() {} };
+    // Decisión del autor: Clone To se publica sin firma de editor. Las actualizaciones se validan por su huella sha512
+    // (latest.yml, descargado por HTTPS desde las Releases de este repositorio).
+    autoUpdater.verifyUpdateCodeSignature = async () => null; } catch (e) { logLine('Actualizador no disponible: ' + e.message); } }
   const noop = Object.assign(new (require('events'))(), { checkForUpdates: async () => null });
   updater = createUpdater({
     autoUpdater: autoUpdater || noop, packaged: app.isPackaged,

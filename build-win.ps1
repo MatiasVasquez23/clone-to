@@ -5,16 +5,10 @@ param([switch]$Install)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
-# Firma opcional del instalador. Si existe un archivo local build-local.ps1 (no se sube a GitHub),
-# se carga y puede definir $p12 (ruta del certificado .p12) y $pwf (archivo con su contrasena).
-$p12 = $null; $pwf = $null
-$local = Join-Path $PSScriptRoot 'build-local.ps1'
-if (Test-Path $local) { . $local }
-if ($p12 -and $pwf -and (Test-Path $p12) -and (Test-Path $pwf)) {
-  $env:CSC_LINK = $p12
-  $env:CSC_KEY_PASSWORD = (Get-Content $pwf -Raw).Trim()
-  Write-Host 'Firmando el instalador con tu certificado' -ForegroundColor Cyan
-}
+# Clone To se publica sin firma de editor (las actualizaciones se validan por su huella sha512).
+# Se limpia cualquier firma heredada del entorno.
+Remove-Item Env:CSC_LINK, Env:CSC_KEY_PASSWORD, Env:WIN_CSC_LINK, Env:WIN_CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
+$env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
 
 npm install
 if ($LASTEXITCODE -ne 0) { throw 'npm install falló' }

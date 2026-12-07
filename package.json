@@ -1,7 +1,7 @@
 {
   "name": "clone-to",
   "productName": "Clone To",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Clone apps on your desktop to run several accounts at once (Windows, macOS, Linux). / Clona aplicaciones para usar varias cuentas a la vez.",
   "author": {
     "name": "Matías Vásquez Gatica",
