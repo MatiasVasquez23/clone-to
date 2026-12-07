@@ -3,6 +3,7 @@ const { t } = require('../i18n');
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
+const { chromeArgs } = require('./chromeext');
 
 /** Carpetas de datos de una instancia. */
 function dirsFor(root, id) {
@@ -21,9 +22,9 @@ function dirsFor(root, id) {
  * mode: 'electron' → --user-data-dir (apps Electron/Chromium: Claude, Slack, Discord, VS Code, Teams…)
  *       'isolated' → redirige APPDATA/LOCALAPPDATA/HOME al perfil de la instancia (apps que guardan en el perfil del usuario)
  */
-function buildLaunch({ platform, inst, root, env = process.env }) {
+function buildLaunch({ platform, inst, root, env = process.env, withUrls = true }) {
   const d = dirsFor(root, inst.id);
-  const extra = splitArgs(inst.extraArgs || '');
+  const extra = [...splitArgs(inst.extraArgs || ''), ...chromeArgs(inst, { withUrls })];
   const isMac = platform === 'darwin';
   const isWin = platform === 'win32';
   const spec = { dirs: d, command: null, args: [], env: { ...env }, cwd: undefined, via: 'direct', warnings: [] };

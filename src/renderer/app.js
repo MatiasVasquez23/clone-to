@@ -24,7 +24,7 @@ const hydrateIcons = (root = document) => root.querySelectorAll('[data-i]').forE
 const COLORS = ['#3fd6b5', '#5b8cff', '#a86bff', '#ff6bb0', '#ff7a59', '#ffb84d', '#8bd450', '#9aa6b2'];
 const EMOJIS = ['💼', '🏠', '🧪', '🚀', '🎮', '🎧', '📚', '💡', '🔒', '⭐', '🧠', '🛠️', '🎨', '📈', '🌍', '☕', '🔥', '🧩', '👤', '🏢'];
 
-const S = { view: 'clones', list: [], apps: null, appIcons: new Map(), settings: { theme: 'dark' }, info: {}, fresh: null, langs: [], upd: { status: 'idle' } };
+const S = { view: 'clones', list: [], apps: null, appIcons: new Map(), settings: { theme: 'dark' }, info: {}, fresh: null, langs: [], upd: { status: 'idle' }, chrome: null };
 
 /* ---------- utilidades ---------- */
 function toast(msg, err = false) {
@@ -103,7 +103,7 @@ function rowHtml(i) {
   return `<div class="row${S.fresh === i.id ? ' fresh' : ''}" data-id="${esc(i.id)}">
     ${i.iconDataUrl ? `<img class="row-icon" src="${i.iconDataUrl}" alt="">` : `<div class="row-icon ph" style="background:${esc(i.color)};color:#10171c">${esc(i.name.charAt(0).toUpperCase())}</div>`}
     <div style="min-width:0"><div class="row-title"><span class="dot" style="background:${esc(i.color)}"></span><span>${esc(i.name)}</span>${i.running ? `<span class="tag live">${T('row.live')}</span>` : ''}</div>
-      <div class="row-meta"><span>${esc(i.appName)}</span><span>${mode}</span><span>${rel(i.lastLaunched)}</span></div></div>
+      <div class="row-meta"><span>${esc(i.appName)}</span><span>${mode}</span>${i.kind === 'chrome' ? `<span>${T('ext.count', { n: (i.chromeExts || []).length })}</span>` : ''}<span>${rel(i.lastLaunched)}</span></div></div>
     <div class="row-actions"><button class="btn primary sm" data-act="launch" data-id="${esc(i.id)}">${ic('play')}${T('row.open')}</button>
       <button class="iconbtn" data-act="edit" data-id="${esc(i.id)}" title="${T('row.edit')}" aria-label="${esc(T('row.editAria', { name: i.name }))}">${ic('edit')}</button>
       <button class="iconbtn" data-act="menu" data-id="${esc(i.id)}" title="${T('row.more')}" aria-label="${esc(T('row.moreAria', { name: i.name }))}" aria-haspopup="menu">${ic('more')}</button></div></div>`;
@@ -163,7 +163,8 @@ function onUpdate(u) { S.upd = u; updBar(); if (S.view === 'settings' && !D) ren
 function showMenu(id, anchor) {
   const i = S.list.find((x) => x.id === id); if (!i) return;
   const m = $('#menu'); const mac = S.info.platform === 'darwin';
-  m.innerHTML = `<button role="menuitem" data-act="shortcut" data-id="${id}">${ic('link')}${mac ? T('menu.shortcut.mac') : T('menu.shortcut.win')}</button>
+  const exts = i.kind === 'chrome' ? `<button role="menuitem" data-act="exts" data-id="${id}">${ic('link')}${T('menu.exts')}</button>` : '';
+  m.innerHTML = `${exts}<button role="menuitem" data-act="shortcut" data-id="${id}">${ic('link')}${mac ? T('menu.shortcut.mac') : T('menu.shortcut.win')}</button>
     <button role="menuitem" data-act="data" data-id="${id}">${ic('folder')}${T('menu.data')}</button>
     <button role="menuitem" data-act="reveal" data-id="${id}">${ic('reveal')}${T(mac ? 'menu.reveal.mac' : 'menu.reveal.win')}</button>
     <button role="menuitem" data-act="dup" data-id="${id}">${ic('copy')}${T('menu.dup')}</button><div class="sep"></div>
@@ -194,15 +195,59 @@ async function openDrawer(inst) {
   D = {
     editing, id: inst?.id, app: inst ? { name: inst.appName, path: inst.appPath, msix: inst.msix, electron: inst.mode === 'electron' } : null,
     name: inst?.name || '', color: inst?.color || COLORS[0], emoji: inst?.emoji || '', style: inst ? (inst.iconStyle || 'badge') : 'original', hue: inst?.hue || 0, logoUrl: null, baseUrl: null,
+    tab: 'app', nameTouched: !!inst, chrome: inst?.kind === 'chrome', exts: (inst?.chromeExts || []).map((e) => ({ ...e })), extErr: '',
     mode: inst?.mode || 'electron', extraArgs: inst?.extraArgs || '', notes: inst?.notes || '', makeShortcut: true, filter: '', busy: false, previewTick: 0, iconTouched: !editing,
   };
   if (editing) { D.baseUrl = null; D.existingIcon = inst.iconDataUrl; D.iconTouched = false; }
   $('#scrim').hidden = false; $('#drawer').hidden = false;
   drawDrawer(); setTimeout(() => ($(editing ? '#fName' : '#fSearch') || $('#fName'))?.focus(), 60);
   if (!editing && !S.apps) loadApps();
+  if (D.chrome) loadChromeExts();
   if (editing && (inst.appPath || inst.msix)) api.appIcon({ path: inst.appPath, msix: inst.msix }).then((r) => { if (r.ok && r.data && D) { D.baseUrl = r.data; refreshPreview(); } });
 }
 function closeDrawer() { $('#drawer').hidden = true; $('#scrim').hidden = true; D = null; }
+
+async function loadChromeExts(force = false) {
+  if (S.chrome && !force) return;
+  S.chrome = null; if (D) drawDrawer();
+  const r = await api.chromeExtensions();
+  S.chrome = r.ok ? r.data : { list: [], found: false, userData: '' };
+  if (D && D.chrome) drawDrawer();
+}
+const hasExt = (id) => D.exts.some((e) => e.id === id);
+/** Pestaña «Extensiones de Chrome»: usa Chrome solo, lee tus extensiones y deja el clon listo con el nombre e icono de la extensión. */
+async function enterExtTab() {
+  D.tab = 'ext'; D.chrome = true; drawDrawer();
+  if (S.apps === null) await loadApps();
+  if (D && D.tab === 'ext' && !(D.app && D.app.chrome)) { const c = (S.apps || []).find((a) => a.chrome); if (c) { D.app = c; D.mode = 'electron'; const ico = await api.appIcon(c); if (ico.ok && ico.data) S.appIcons.set(c.id, ico.data); } }
+  if (D) { drawDrawer(); loadChromeExts(); }
+}
+/** Al marcar la primera extensión: nombre e icono del clon salen de ella (si no los cambiaste a mano). */
+function applyExtDefaults(ext) {
+  if (!ext) return;
+  if (!D.nameTouched) D.name = `${ext.name} · 2`;
+  if (ext.icon) { D.baseUrl = ext.icon; D.style = 'badge'; D.iconTouched = true; }
+}
+function extOptHtml(e) {
+  const on = hasExt(e.id); const ok = e.store !== false;
+  return `<label class="ext-opt${ok ? '' : ' off'}">${e.icon ? `<img src="${esc(e.icon)}" alt="">` : `<span class="ph">${esc((e.name || '?').charAt(0).toUpperCase())}</span>`}
+    <span class="nm"><b>${esc(e.name)}</b><small>${esc(e.version ? 'v' + e.version : '')}${e.enabled === false ? ' · ' + esc(T('ext.disabled')) : ''}${ok ? '' : ' · ' + esc(T('ext.noStore'))}</small></span>
+    <input type="checkbox" class="ext-chk" data-eid="${esc(e.id)}" ${on ? 'checked' : ''} ${ok ? '' : 'disabled'} aria-label="${esc(e.name)}"></label>`;
+}
+function extSection() {
+  const list = (S.chrome && S.chrome.list) || [];
+  const extra = D.exts.filter((x) => !list.some((e) => e.id === x.id)).map((x) => ({ ...x, version: '', store: true, icon: null }));
+  const body = S.chrome === null ? `<div style="padding:16px;color:var(--muted)"><span class="spin"></span>&nbsp; ${T('ext.loading')}</div>`
+    : (list.length || extra.length) ? [...list, ...extra].map(extOptHtml).join('')
+    : `<div style="padding:16px;color:var(--muted)">${T(S.chrome.found ? 'ext.none' : 'ext.noChrome')}</div>`;
+  const pick = !D.editing && D.tab === 'ext';
+  const noChrome = pick && !D.app ? `<div class="hint warn" style="margin:0 0 10px">${T('ext.noChromeApp')} <button class="btn sm" data-act="browse">${ic('folder')}${T('dr.browse')}</button></div>` : '';
+  return `<section class="sec"><h4>${T(pick ? 'ext.pick.title' : 'ext.title')}</h4><div class="hint" style="margin:0 0 10px">${T(pick ? 'ext.pick.sub' : 'ext.sub')}</div>${noChrome}
+    <div class="ext-list" id="extBox" role="group" aria-label="${esc(T('ext.title'))}">${body}</div>
+    <div style="display:flex;gap:8px;margin-top:10px"><input id="fExtId" type="text" placeholder="${esc(T('ext.add.ph'))}" autocomplete="off" aria-label="${esc(T('ext.add.aria'))}" style="flex:1"><button class="btn sm" data-act="addext">${T('ext.add.btn')}</button><button class="btn sm ghost" data-act="rescanext">${T('dr.rescan')}</button></div>
+    ${D.extErr ? `<div class="hint warn">${esc(D.extErr)}</div>` : ''}
+    <div class="hint">${T('ext.hint')}</div></section>`;
+}
 
 async function loadApps(force = false) {
   const r = await api.discover(force);
@@ -226,9 +271,11 @@ function drawDrawer(listOnly = false) {
   const el = $('#drawer');
   el.innerHTML = `<div class="d-head"><h2 id="drawerTitle">${T(D.editing ? 'dr.edit' : 'dr.new')}</h2><button class="iconbtn" data-act="close" aria-label="${esc(T('dr.close'))}">${ic('x')}</button></div>
   <div class="d-body">
-    ${D.editing ? '' : `<section class="sec"><h4>${T('dr.sec.app')}</h4>${hasApp ? pickedHtml() : ''}
+    ${D.editing ? '' : `<div class="tabs"><div class="seg" role="group" aria-label="${esc(T('dr.tab.aria'))}"><button data-act="tab" data-v="app" aria-pressed="${D.tab === 'app'}">${T('dr.tab.apps')}</button><button data-act="tab" data-v="ext" aria-pressed="${D.tab === 'ext'}">${T('dr.tab.ext')}</button></div></div>`}
+    ${D.editing || D.tab === 'ext' ? '' : `<section class="sec"><h4>${T('dr.sec.app')}</h4>${hasApp ? pickedHtml() : ''}
       <div class="applist" id="appsWrap" ${hasApp ? 'hidden' : ''}><div class="search">${ic('search')}<input id="fSearch" type="text" placeholder="${esc(T('dr.search'))}" value="${esc(D.filter)}" autocomplete="off" aria-label="${esc(T('dr.searchAria'))}"></div><div class="apps" id="appsBox" role="radiogroup" aria-label="${esc(T('dr.appsAria'))}">${appsBoxInner()}</div></div>
       <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-act="browse">${ic('folder')}${T('dr.browse')}</button><button class="btn sm ghost" data-act="rescan">${T('dr.rescan')}</button></div></section>`}
+    ${D.chrome || D.tab === 'ext' ? extSection() : ''}
     <section class="sec"><h4>${T(D.editing ? 'dr.sec.identity.edit' : 'dr.sec.identity.new')}</h4>
       <div class="preview"><canvas id="pv" width="512" height="512" aria-label="${esc(T('dr.pvAria'))}"></canvas><div style="min-width:0"><div class="pn" id="pvName">${esc(D.name || T('dr.pvName'))}</div><div class="ps">${esc(D.app ? D.app.name : T('dr.pvApp'))}</div></div></div>
       <div class="field" style="margin-top:14px"><label for="fName">${T('dr.name')}</label><input id="fName" type="text" maxlength="60" value="${esc(D.name)}" placeholder="${esc(T('dr.namePh'))}" autocomplete="off"></div>
@@ -295,7 +342,8 @@ function touch() { if (D) { D.iconTouched = true; } }
 async function saveDrawer() {
   if (!D || D.busy) return;
   D.name = ($('#fName').value || '').trim(); D.extraArgs = $('#fArgs').value; D.notes = $('#fNotes').value;
-  if (!D.editing && !D.app) { toast(T('toast.pickApp'), true); return; }
+  if (!D.editing && D.tab === 'ext' && !D.exts.length) { toast(T('toast.pickExt'), true); return; }
+  if (!D.editing && !D.app) { toast(T(D.tab === 'ext' ? 'ext.noChromeApp' : 'toast.pickApp'), true); return; }
   if (!D.name) { toast(T('toast.needName'), true); $('#fName').focus(); return; }
   if (D.mode === 'isolated' && D.app?.msix) { toast(T('toast.msixOnlyOwn'), true); return; }
   D.busy = true; const btn = $('#saveBtn'); btn.disabled = true; btn.innerHTML = `<span class="spin"></span>${T(D.editing ? 'dr.saving.edit' : (S.info.platform === 'darwin' && $('#fShort')?.checked ? 'dr.saving.mac' : 'dr.saving.new'))}`;
@@ -305,10 +353,12 @@ async function saveDrawer() {
       iconPng = await composeIcon({ baseUrl: D.baseUrl || (D.app && S.appIcons.get(D.app.id)) || null, logoUrl: D.logoUrl, emoji: D.emoji, color: D.color, name: D.name, style: D.style === 'logo' && !D.logoUrl ? 'badge' : D.style === 'emoji' && !D.emoji ? 'badge' : D.style, hue: D.hue });
     }
     let res;
-    if (D.editing) res = await call(api.update(D.id, { name: D.name, color: D.color, emoji: D.emoji, mode: D.mode, extraArgs: D.extraArgs, notes: D.notes, iconPng, iconStyle: D.style, hue: D.hue }));
-    else res = await call(api.create({ app: D.app, name: D.name, color: D.color, emoji: D.emoji, mode: D.mode, extraArgs: D.extraArgs, notes: D.notes, iconPng, iconStyle: D.style, hue: D.hue, makeShortcut: !!$('#fShort')?.checked }));
+    const wasChromeNew = !D.editing && D.chrome && D.exts.length;
+    if (D.editing) res = await call(api.update(D.id, { name: D.name, color: D.color, emoji: D.emoji, mode: D.mode, extraArgs: D.extraArgs, notes: D.notes, iconPng, iconStyle: D.style, hue: D.hue, extensions: D.chrome ? D.exts : undefined }));
+    else res = await call(api.create({ app: D.app, name: D.name, color: D.color, emoji: D.emoji, mode: D.mode, extraArgs: D.extraArgs, notes: D.notes, iconPng, iconStyle: D.style, hue: D.hue, extensions: D.chrome ? D.exts : undefined, makeShortcut: !!$('#fShort')?.checked }));
     S.fresh = res.inst.id; closeDrawer(); await refreshList(); setTimeout(() => { S.fresh = null; }, 1500);
     if (res.shortcutError) toast(T('toast.shortcutFail', { error: res.shortcutError }), true); else toast(T(D?.editing ? 'toast.saved' : 'toast.created'));
+    if (wasChromeNew) toast(T('toast.extHint'));
   } catch { if (D) { D.busy = false; btn.disabled = false; btn.textContent = T(D.editing ? 'dr.save.edit' : 'dr.save.new'); } }
 }
 
@@ -346,9 +396,9 @@ document.addEventListener('click', async (e) => {
       case 'updInstall': return void (await call(api.updateInstall()));
       case 'updAuto': S.settings = await call(api.setSettings({ autoUpdate: t.dataset.v === '1' })); return render();
       case 'theme': S.settings = await call(api.setSettings({ theme: t.dataset.v })); return render();
-      case 'pickapp': { const a = S.apps.find((x) => x.id === t.dataset.aid); D.app = a; D.baseUrl = S.appIcons.get(a.id) || null; if (!D.name) D.name = `${a.name} 2`; D.mode = a.electron || a.msix ? 'electron' : 'isolated'; touch(); return drawDrawer(); }
-      case 'changeapp': D.app = null; return drawDrawer();
-      case 'browse': { const r = await call(api.browseApp()); if (!r) return; (S.apps ||= []); if (!S.apps.find((x) => x.id === r.id)) S.apps.unshift(r); D.app = r; const ic2 = await api.appIcon(r); if (ic2.ok && ic2.data) { S.appIcons.set(r.id, ic2.data); D.baseUrl = ic2.data; } if (!D.name) D.name = `${r.name} 2`; D.mode = r.electron ? 'electron' : 'isolated'; touch(); return drawDrawer(); }
+      case 'pickapp': { const a = S.apps.find((x) => x.id === t.dataset.aid); D.app = a; D.baseUrl = S.appIcons.get(a.id) || null; if (!D.name) D.name = `${a.name} 2`; D.mode = a.electron || a.msix ? 'electron' : 'isolated'; D.chrome = !!a.chrome; touch(); if (D.chrome) { drawDrawer(); return void loadChromeExts(); } return drawDrawer(); }
+      case 'changeapp': D.app = null; D.chrome = false; return drawDrawer();
+      case 'browse': { const r = await call(api.browseApp()); if (!r) return; (S.apps ||= []); if (!S.apps.find((x) => x.id === r.id)) S.apps.unshift(r); D.app = r; const ic2 = await api.appIcon(r); if (ic2.ok && ic2.data) { S.appIcons.set(r.id, ic2.data); D.baseUrl = ic2.data; } if (!D.name) D.name = `${r.name} 2`; D.mode = r.electron ? 'electron' : 'isolated'; D.chrome = !!r.chrome; touch(); if (D.chrome) { drawDrawer(); return void loadChromeExts(); } return drawDrawer(); }
       case 'rescan': S.apps = null; S.appIcons.clear(); drawDrawer(true); return void loadApps(true);
       case 'color': D.color = t.dataset.v; touch(); return drawDrawer();
       case 'style': D.style = t.dataset.v; touch(); return drawDrawer();
@@ -356,17 +406,33 @@ document.addEventListener('click', async (e) => {
       case 'emoji': D.emoji = D.emoji === t.dataset.v ? '' : t.dataset.v; touch(); return drawDrawer();
       case 'mode': D.mode = t.dataset.v; return drawDrawer();
       case 'logo': { const u = await call(api.pickLogo()); if (!u) return; await loadImg(u); D.logoUrl = u; touch(); return drawDrawer(); }
+      case 'exts': { hideMenu(); toast(T('toast.extOpening', { name: inst.name })); await call(api.openExtensions(id)); toast(T('toast.extOpened')); return void setTimeout(refreshList, 600); }
+      case 'addext': {
+        const v = $('#fExtId').value; const eid = await call(api.chromeParseId(v)); D.extErr = '';
+        if (!eid) { D.extErr = T('ext.badId'); return drawDrawer(); }
+        if (!hasExt(eid)) D.exts.push({ id: eid, name: ((S.chrome && S.chrome.list.find((x) => x.id === eid)) || {}).name || eid });
+        return drawDrawer();
+      }
+      case 'tab': { if (t.dataset.v === 'ext') return void (await enterExtTab()); D.tab = 'app'; D.chrome = !!(D.app && D.app.chrome); return drawDrawer(); }
+      case 'rescanext': return void loadChromeExts(true);
       case 'save': return saveDrawer();
     }
   } catch (err) { if (!/^Error: /.test(String(err)) || true) { /* los errores ya se muestran en call() */ } }
 });
 document.addEventListener('change', async (e) => {
+  if (D && e.target.classList && e.target.classList.contains('ext-chk')) {
+    const eid = e.target.dataset.eid; const known = ((S.chrome && S.chrome.list) || []).find((x) => x.id === eid);
+    const first = !D.exts.length;
+    D.exts = D.exts.filter((x) => x.id !== eid); if (e.target.checked) D.exts.push({ id: eid, name: known ? known.name : eid });
+    if (D.tab === 'ext' && !D.editing) { if (e.target.checked && first) applyExtDefaults(known); drawDrawer(); }
+    return;
+  }
   if (e.target.id !== 'fLang') return;
   try { S.settings = await call(api.setSettings({ language: e.target.value })); await loadI18n(); S.list = await call(api.list()); render(); if (D) drawDrawer(); } catch {}
 });
 document.addEventListener('input', (e) => {
   if (!D) return;
-  if (e.target.id === 'fName') { D.name = e.target.value; touch(); $('#pvName').textContent = D.name || T('dr.pvName'); clearTimeout(D.t); D.t = setTimeout(refreshPreview, 120); }
+  if (e.target.id === 'fName') { D.name = e.target.value; D.nameTouched = true; touch(); $('#pvName').textContent = D.name || T('dr.pvName'); clearTimeout(D.t); D.t = setTimeout(refreshPreview, 120); }
   else if (e.target.id === 'fHue') { D.hue = Number(e.target.value); touch(); clearTimeout(D.t); D.t = setTimeout(refreshPreview, 30); }
   else if (e.target.id === 'fSearch') { D.filter = e.target.value; $('#appsBox').innerHTML = appsBoxInner(); lazyIcons(); }
   else if (e.target.id === 'fColor') { D.color = e.target.value; touch(); document.querySelectorAll('.sw[data-act=color]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === D.color))); clearTimeout(D.t); D.t = setTimeout(refreshPreview, 60); }

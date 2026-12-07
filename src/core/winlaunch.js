@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { buildLaunch, launch: realLaunch, dirsFor, splitArgs } = require('./launcher');
 const winproc = require('./winproc');
+const { chromeArgs } = require('./chromeext');
 
 const exists = (p) => { try { return fs.existsSync(p); } catch { return false; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -31,7 +32,7 @@ function direct(command, args, env, d) {
 /** Lista ordenada de estrategias para una instancia (función pura, probada en los tests). */
 function strategies(inst, root, info = {}, platform = 'win32') {
   const d = dirsFor(root, inst.id);
-  const extra = splitArgs(inst.extraArgs || '');
+  const extra = [...splitArgs(inst.extraArgs || ''), ...chromeArgs(inst)];
   const argUD = [`--user-data-dir=${d.profile}`, ...extra];
   const iso = { ...process.env, APPDATA: d.roaming, LOCALAPPDATA: d.local, USERPROFILE: d.home, HOME: d.home };
   const out = [];

@@ -52,6 +52,11 @@ Grab the installer for your system from the **[latest release](../../releases/la
 
 You can change the language in **Settings → Language** (Automatic, Español, English).
 
+### Chrome with extensions (for example, Claude)
+
+In **New clone**, open the **Chrome extensions** tab: Clone To finds the extensions you already have in Chrome on its own. Tick the one you want and it creates a separate Chrome with its **own profile**, own icon and own taskbar button. The first time you open it, each extension's store page opens: press **Add to Chrome** and sign in with the other account. After that it stays saved, so you can use your personal account in your normal Chrome and your work account in the clone, at the same time. The extensions are the original ones from the Chrome Web Store, so they update on their own. (An extension keeps its session in the Chrome profile, which is why a profile is cloned and not the extension files.)
+
+
 ### Updates
 
 Clone To checks GitHub Releases for new versions and updates itself.
@@ -128,6 +133,10 @@ Baja el instalador para tu sistema desde la **[última versión](../../releases/
 5. Ábrelo e inicia sesión con la otra cuenta. Repite para todas las cuentas que necesites.
 
 El idioma se cambia en **Ajustes → Idioma** (Automático, Español, English).
+
+### Chrome con extensiones (por ejemplo, Claude)
+
+En **Nuevo clon**, abre la pestaña **Extensiones de Chrome**: Clone To encuentra solo las extensiones que ya tienes en Chrome. Marca la que quieras y crea un Chrome aparte con **perfil propio**, su propio icono y su propio botón en la barra de tareas. La primera vez que lo abres se abre la página de cada extensión en la tienda: pulsa **Agregar a Chrome** e inicia sesión con la otra cuenta. Queda guardado, así que puedes usar tu cuenta personal en tu Chrome normal y la de trabajo en el clon, al mismo tiempo. Las extensiones son las originales de la Chrome Web Store, por eso se actualizan solas. (Una extensión guarda su sesión en el perfil de Chrome; por eso se clona el perfil y no los archivos de la extensión.)
 
 ### Actualizaciones
 

@@ -306,3 +306,91 @@ test('actualizador: compara versiones y, sin instalación automática, consulta 
   m = mk('v1.0.0'); await m.up.check(); assert.equal(m.up.state().status, 'none');
   m = mk('err'); await m.up.check(); assert.equal(m.up.state().status, 'error');
 });
+
+/* ---------- Clon de Chrome con extensiones ---------- */
+const chromeext = require('../src/core/chromeext');
+const ID_A = 'fcoeoabgfenejglbffodgkkbkcdhcgfn', ID_B = 'aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbb', ID_C = 'cccccccccccccccccccccccccccccccc', ID_D = 'dddddddddddddddddddddddddddddddd', ID_E = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+const w = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, typeof v === 'string' || Buffer.isBuffer(v) ? v : JSON.stringify(v)); };
+function fakeChrome() {
+  const ud = tmp(); const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  w(path.join(ud, 'Local State'), { profile: { info_cache: { Default: { name: 'Personal' }, 'Profile 1': { name: 'ServiceRocket' } } } });
+  const ext = (prof, id, ver, manifest, extra = {}) => { const d = path.join(ud, prof, 'Extensions', id, ver); w(path.join(d, 'manifest.json'), manifest); if (extra.msgs) w(path.join(d, '_locales', 'en', 'messages.json'), extra.msgs); w(path.join(d, 'i.png'), png); };
+  // Perfil Default
+  ext('Default', ID_A, '1.0.9_0', { manifest_version: 3, name: '__MSG_appName__', default_locale: 'en', version: '1.0.9', icons: { 16: 'i.png', 128: 'i.png' }, update_url: 'https://clients2.google.com/service/update2/crx' }, { msgs: { appName: { message: 'Claude' } } });
+  ext('Default', ID_A, '1.0.110_0', { manifest_version: 3, name: '__MSG_appName__', default_locale: 'en', version: '1.0.110', icons: { 128: 'i.png' }, update_url: 'https://clients2.google.com/service/update2/crx' }, { msgs: { appName: { message: 'Claude' } } });
+  ext('Default', ID_B, '2.0_0', { manifest_version: 3, name: 'Mi extensión local', version: '2.0' });
+  ext('Default', ID_C, '1.0_0', { manifest_version: 3, name: 'Componente', version: '1.0', update_url: 'https://clients2.google.com/service/update2/crx' });
+  ext('Default', ID_D, '1.0_0', { manifest_version: 3, name: 'Tema', version: '1.0', theme: {}, update_url: 'https://clients2.google.com/service/update2/crx' });
+  ext('Default', ID_E, '3.1_0', { manifest_version: 3, name: 'Apagada', version: '3.1', update_url: 'https://clients2.google.com/service/update2/crx' });
+  w(path.join(ud, 'Default', 'Secure Preferences'), { extensions: { settings: { [ID_A]: { state: 1, location: 1 }, [ID_B]: { state: 1, location: 4 }, [ID_C]: { state: 1, location: 5 }, [ID_E]: { state: 0, location: 1, from_webstore: true } } } });
+  // Segundo perfil: la misma extensión de Claude (no debe repetirse)
+  ext('Profile 1', ID_A, '1.0.110_0', { manifest_version: 3, name: '__MSG_appName__', default_locale: 'en', version: '1.0.110', update_url: 'https://clients2.google.com/service/update2/crx' }, { msgs: { appName: { message: 'Claude' } } });
+  return ud;
+}
+
+test('Chrome: isChromeApp reconoce Chrome en Windows, macOS y Linux, y no otras apps', () => {
+  assert.ok(chromeext.isChromeApp({ path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' }));
+  assert.ok(chromeext.isChromeApp({ path: 'C:\\Users\\x\\AppData\\Local\\Google\\Chrome\\Application\\chrome.exe' }));
+  assert.ok(chromeext.isChromeApp({ path: '/Applications/Google Chrome.app' }));
+  assert.ok(chromeext.isChromeApp({ path: '/usr/bin/google-chrome-stable', name: 'Google Chrome' }));
+  assert.ok(!chromeext.isChromeApp({ path: 'C:\\Program Files\\Slack\\slack.exe' }));
+  assert.ok(!chromeext.isChromeApp({ path: 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe' }));
+  assert.ok(!chromeext.isChromeApp(null));
+});
+test('Chrome: carpeta de datos por sistema y por variable de entorno', () => {
+  assert.equal(chromeext.chromeUserData('win32', { LOCALAPPDATA: 'C:\\L' }, 'H'), path.join('C:\\L', 'Google', 'Chrome', 'User Data'));
+  assert.equal(chromeext.chromeUserData('darwin', {}, '/Users/x'), path.join('/Users/x', 'Library', 'Application Support', 'Google', 'Chrome'));
+  assert.equal(chromeext.chromeUserData('linux', {}, '/home/x'), path.join('/home/x', '.config', 'google-chrome'));
+  assert.equal(chromeext.chromeUserData('win32', { CLONETO_CHROME_USERDATA: '/tmp/z' }, 'H'), '/tmp/z');
+});
+test('Chrome: lee extensiones (nombre traducido, última versión, icono, sin repetir, sin componentes ni temas)', () => {
+  const ud = fakeChrome();
+  assert.deepEqual(chromeext.listProfiles(ud).map((p) => p.name), ['Personal', 'ServiceRocket']);
+  const list = chromeext.readExtensions(ud); const by = Object.fromEntries(list.map((e) => [e.id, e]));
+  assert.deepEqual(Object.keys(by).sort(), [ID_A, ID_B, ID_E].sort(), 'solo A, B y E (C es componente, D es tema)');
+  assert.equal(by[ID_A].name, 'Claude'); assert.equal(by[ID_A].version, '1.0.110', 'usa la versión más nueva');
+  assert.ok(by[ID_A].icon && by[ID_A].icon.startsWith('data:image/png;base64,'));
+  assert.deepEqual(by[ID_A].profiles, ['Personal', 'ServiceRocket'], 'una sola entrada aunque esté en dos perfiles');
+  assert.equal(by[ID_A].store, true); assert.equal(by[ID_A].enabled, true);
+  assert.equal(by[ID_B].store, false, 'una extensión cargada a mano no es de la tienda');
+  assert.equal(by[ID_E].enabled, false); assert.equal(by[ID_E].store, true);
+});
+test('Chrome: sin carpeta de Chrome devuelve lista vacía, sin error', () => {
+  assert.deepEqual(chromeext.readExtensions(path.join(tmp(), 'no-existe')), []);
+});
+test('Chrome: parseExtensionId acepta el ID suelto o el enlace de la tienda', () => {
+  assert.equal(chromeext.parseExtensionId(ID_A), ID_A);
+  assert.equal(chromeext.parseExtensionId(`https://chromewebstore.google.com/detail/claude/${ID_A}?hl=es`), ID_A);
+  assert.equal(chromeext.parseExtensionId(`  ${ID_A.toUpperCase()} `), ID_A);
+  assert.equal(chromeext.parseExtensionId('hola'), null);
+  assert.equal(chromeext.parseExtensionId(ID_A + 'a'), null, 'más de 32 letras no es un identificador');
+});
+test('Chrome: cleanSelection descarta identificadores inválidos y repetidos', () => {
+  assert.deepEqual(chromeext.cleanSelection([{ id: ID_A, name: 'Claude' }, { id: ID_A, name: 'otra' }, { id: 'xx' }, null, { id: `https://x/${ID_B}` }]), [{ id: ID_A, name: 'Claude' }, { id: ID_B, name: ID_B }]);
+  assert.deepEqual(chromeext.cleanSelection(undefined), []);
+});
+test('Chrome: chromeArgs solo en clones de Chrome; las URLs solo en el primer arranque', () => {
+  const urls = [`https://chromewebstore.google.com/detail/${ID_A}`, 'https://malo.example/x'];
+  assert.deepEqual(chromeext.chromeArgs({ kind: undefined, firstRunUrls: urls }), []);
+  assert.deepEqual(chromeext.chromeArgs({ kind: 'chrome', firstRunUrls: urls }), ['--no-first-run', '--no-default-browser-check', urls[0]], 'solo URLs de la tienda');
+  assert.deepEqual(chromeext.chromeArgs({ kind: 'chrome', firstRunUrls: urls }, { withUrls: false }), ['--no-first-run', '--no-default-browser-check']);
+  assert.deepEqual(chromeext.chromeArgs({ kind: 'chrome', firstRunUrls: [] }), ['--no-first-run', '--no-default-browser-check']);
+});
+test('Chrome: el lanzamiento lleva perfil propio, banderas y las páginas de la tienda (Windows y Linux)', () => {
+  const inst = { ...base, id: 'ch01', kind: 'chrome', appPath: 'C:\\C\\chrome.exe', execPath: 'C:\\C\\chrome.exe', extraArgs: '', firstRunUrls: [`https://chromewebstore.google.com/detail/${ID_A}`] };
+  const s = buildLaunch({ platform: 'win32', inst, root: 'R', env: {} });
+  assert.ok(s.args[0].startsWith('--user-data-dir=') && s.args[0].includes('ch01'));
+  assert.ok(s.args.includes('--no-first-run') && s.args.includes(`https://chromewebstore.google.com/detail/${ID_A}`));
+  const sh = buildLaunch({ platform: 'linux', inst, root: 'R', env: {}, withUrls: false });
+  assert.ok(sh.args.includes('--no-first-run') && !sh.args.some((a) => a.startsWith('https://')), 'los accesos directos no abren la tienda cada vez');
+  const st = strategies(inst, 'R');
+  assert.equal(st[0].name, 'perfil-propio', 'Chrome no se copia: se abre el original con perfil propio');
+  assert.ok(st[0].spec.args.includes('--no-first-run') && st[0].spec.args.some((a) => a.includes('chromewebstore')));
+  const plain = strategies({ ...inst, kind: undefined }, 'R');
+  assert.ok(!plain[0].spec.args.includes('--no-first-run'), 'una app normal no recibe banderas de Chrome');
+});
+test('Chrome: describePath marca Chrome como clonable con perfil propio', () => {
+  const dir = path.join(tmp(), 'Google', 'Chrome', 'Application'); fs.mkdirSync(dir, { recursive: true });
+  const exe = path.join(dir, 'chrome.exe'); fs.writeFileSync(exe, 'x');
+  const a = describePath(exe, 'win32'); assert.equal(a.chrome, true); assert.equal(a.electron, true); assert.equal(a.name, 'Google Chrome');
+});

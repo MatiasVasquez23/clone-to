@@ -5,6 +5,7 @@ const path = require('path');
 const os = require('os');
 const { execFile, execFileSync } = require('child_process');
 const plist = require('./plist');
+const { isChromeApp } = require('./chromeext');
 
 const exists = (p) => { try { return fs.existsSync(p); } catch { return false; } };
 const ps = (script, timeout = 60000) => new Promise((res) => {
@@ -32,12 +33,13 @@ function describePath(p, platform = process.platform) {
     return {
       id: p, name: info.CFBundleDisplayName || info.CFBundleName || path.basename(p, '.app'), path: p,
       execPath: path.join(p, 'Contents', 'MacOS', info.CFBundleExecutable || ''), bundleId: info.CFBundleIdentifier || '',
-      electron: macLooksElectron(p), msix: null,
+      electron: macLooksElectron(p) || isChromeApp({ path: p }), chrome: isChromeApp({ path: p }), msix: null,
     };
   }
   const st = fs.statSync(p);
   if (st.isDirectory()) throw new Error(t('core.needExe'));
   const dir = path.dirname(p);
+  if (isChromeApp({ path: p, name: path.basename(p) })) return { id: p, name: 'Google Chrome', path: p, execPath: p, electron: true, chrome: true, msix: null };
   return { id: p, name: path.basename(p).replace(/\.(exe|AppImage)$/i, ''), path: p, execPath: p, electron: looksElectron(dir), msix: /[\\/]WindowsApps[\\/]/i.test(p) ? { aumid: null } : null };
 }
 
@@ -118,6 +120,8 @@ async function discoverLinux() {
 
 async function discoverApps(platform = process.platform) {
   const list = platform === 'darwin' ? await discoverMac() : platform === 'win32' ? await discoverWindows() : await discoverLinux();
+  // Chrome no lleva los archivos de Electron junto a su .exe, pero se clona igual con perfil propio: se marca aparte.
+  for (const a of list) if (isChromeApp(a)) { a.chrome = true; a.electron = true; }
   const seen = new Set();
   return list.filter((a) => { const k = a.id.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; })
     .sort((a, b) => a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }));

@@ -12,11 +12,20 @@ const probeSh = path.join(tmp, 'probe.sh');
 fs.writeFileSync(probeSh, `#!/bin/bash\nexec "${electronBin}" --no-sandbox "${path.join(__dirname, 'probe')}" "$@"\n`, { mode: 0o755 });
 const SHOT = path.join(__dirname, 'shots');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Chrome falso: dos extensiones (una de la tienda con nombre traducido y una cargada a mano)
+const CHROME_UD = path.join(tmp, 'chrome-ud'); const chromeSh = path.join(tmp, 'chrome.sh');
+fs.writeFileSync(chromeSh, `#!/bin/bash\nexec "${electronBin}" --no-sandbox "${path.join(__dirname, 'probe')}" "$@"\n`, { mode: 0o755 });
+const EID = 'fcoeoabgfenejglbffodgkkbkcdhcgfn', EID2 = 'aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbb';
+const wj = (f, v) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(v)); };
+wj(path.join(CHROME_UD, 'Local State'), { profile: { info_cache: { Default: { name: 'Personal' } } } });
+wj(path.join(CHROME_UD, 'Default', 'Extensions', EID, '1.0_0', 'manifest.json'), { manifest_version: 3, name: '__MSG_appName__', default_locale: 'en', version: '1.0', update_url: 'https://clients2.google.com/service/update2/crx' });
+wj(path.join(CHROME_UD, 'Default', 'Extensions', EID, '1.0_0', '_locales', 'en', 'messages.json'), { appName: { message: 'Claude Test Ext' } });
+wj(path.join(CHROME_UD, 'Default', 'Extensions', EID2, '1.0_0', 'manifest.json'), { manifest_version: 3, name: 'Extension manual', version: '1.0' });
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 let step = 0; const ok = (m) => console.log(`  ✔ ${++step}. ${m}`);
 
 (async () => {
-  const app = await electron.launch({ executablePath: electronBin, args: ['--no-sandbox', ROOT], env: { ...process.env, CLONETO_LANG: 'es', CLONETO_DATA: DATA, PROBE_OUT: OUT, CLONETO_TEST_APPS: JSON.stringify([{ id: probeSh, name: 'Probe App', path: probeSh, execPath: probeSh, electron: true, msix: null }]) } });
+  const app = await electron.launch({ executablePath: electronBin, args: ['--no-sandbox', ROOT], env: { ...process.env, CLONETO_LANG: 'es', CLONETO_DATA: DATA, PROBE_OUT: OUT, CLONETO_CHROME_USERDATA: CHROME_UD, CLONETO_TEST_APPS: JSON.stringify([{ id: probeSh, name: 'Probe App', path: probeSh, execPath: probeSh, electron: true, msix: null }, { id: chromeSh, name: 'Chrome Probe', path: chromeSh, execPath: chromeSh, electron: true, chrome: true, msix: null }]) } });
   const page = await app.firstWindow();
   const errors = []; page.on('pageerror', (e) => errors.push(String(e))); page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   await page.setViewportSize({ width: 1120, height: 740 }).catch(() => {});
@@ -85,6 +94,50 @@ let step = 0; const ok = (m) => console.log(`  ✔ ${++step}. ${m}`);
   await page.locator('#cfChk').check(); await page.locator('#confirm .btn.danger').click();
   await page.waitForFunction(() => ![...document.querySelectorAll('.row')].some((r) => r.textContent.includes('(copia)')));
   assert.ok(!fs.existsSync(path.join(DATA, 'instances', copyId))); ok('eliminar con "borrar datos" quita la carpeta del clon');
+
+  // Clon de Chrome con extensiones: al elegir Chrome aparece la lista de extensiones; la elegida queda en el clon y su página de la tienda se abre solo la primera vez
+  await page.locator('[data-act=new]').first().click();
+  assert.ok(await page.locator('[data-act=tab][data-v=ext]', { hasText: 'Extensiones de Chrome' }).isVisible(), 'hay una pestaña de extensiones de Chrome al crear un clon');
+  await page.locator('[data-act=tab][data-v=ext]').click();
+  assert.equal(await page.locator('#appsBox').count(), 0, 'en la pestaña de extensiones no se muestra la lista de apps');
+  await page.waitForSelector('#extBox .ext-opt');
+  assert.equal(await page.locator('#extBox .ext-opt').count(), 2, 'lista las dos extensiones de Chrome');
+  assert.ok(await page.locator('#extBox .ext-opt', { hasText: 'Claude Test Ext' }).isVisible(), 'resuelve el nombre traducido');
+  assert.ok(await page.locator('#extBox .ext-opt.off', { hasText: 'Extension manual' }).isVisible(), 'la cargada a mano no se puede elegir');
+  assert.ok(await page.locator('#extBox .ext-opt.off input').isDisabled());
+  await page.locator('#extBox .ext-opt', { hasText: 'Claude Test Ext' }).locator('input').check();
+  assert.equal(await page.locator('#fName').inputValue(), 'Claude Test Ext · 2', 'el nombre del clon sale de la extensión');
+  await page.locator('#fName').fill('Chrome · ServiceRocket');
+  await page.screenshot({ path: `${SHOT}/08-clon-chrome.png` });
+  await page.locator('#fShort').uncheck(); await page.locator('#saveBtn').click();
+  await page.waitForSelector('.row:has-text("Chrome · ServiceRocket")');
+  assert.ok(await page.locator('.row:has-text("Chrome · ServiceRocket")', { hasText: '1 extensión' }).isVisible(), 'la fila muestra cuántas extensiones lleva');
+  let st = JSON.parse(fs.readFileSync(path.join(DATA, 'clone-to.json'), 'utf8')); let ci = st.instances.find((i) => i.name === 'Chrome · ServiceRocket');
+  assert.equal(ci.kind, 'chrome'); assert.equal(ci.mode, 'electron'); assert.deepEqual(ci.chromeExts.map((e) => e.id), [EID]); assert.deepEqual(ci.firstRunUrls, [`https://chromewebstore.google.com/detail/${EID}`]);
+  const before = new Set(fs.readdirSync(OUT));
+  await page.locator('.row:has-text("Chrome · ServiceRocket") [data-act=launch]').click();
+  let cinf = null; const dl = Date.now() + 40000;
+  while (Date.now() < dl && !cinf) { const nf = fs.readdirSync(OUT).filter((f) => f.endsWith('.json') && !before.has(f)); if (nf.length) cinf = JSON.parse(fs.readFileSync(path.join(OUT, nf[0]), 'utf8')); else await sleep(400); }
+  assert.ok(cinf, 'el clon de Chrome se abrió');
+  assert.ok(cinf.userData.includes(ci.id), 'con su propio perfil'); assert.ok(cinf.argv.includes('--no-first-run'), 'con las banderas de Chrome'); assert.ok(cinf.argv.includes(`https://chromewebstore.google.com/detail/${EID}`), 'y la página de la extensión en la tienda');
+  const rd = () => JSON.parse(fs.readFileSync(path.join(DATA, 'clone-to.json'), 'utf8')).instances.find((i) => i.name === 'Chrome · ServiceRocket');
+  const d2 = Date.now() + 12000; while (Date.now() < d2 && rd().firstRunUrls.length) await sleep(300); ci = rd();
+  assert.deepEqual(ci.firstRunUrls, [], 'la tienda se abre solo la primera vez');
+  try { process.kill(cinf.pid); } catch {}
+  await sleep(600);
+  // Editar: desmarcar la extensión y marcar otra por enlace
+  await page.locator('.row:has-text("Chrome · ServiceRocket") [data-act=edit]').click();
+  await page.waitForSelector('#extBox .ext-opt');
+  assert.ok(await page.locator('#extBox .ext-opt', { hasText: 'Claude Test Ext' }).locator('input').isChecked(), 'la extensión elegida aparece marcada al editar');
+  await page.locator('#fExtId').fill('https://chromewebstore.google.com/detail/otra/pppppppppppppppppppppppppppppppp');
+  await page.locator('[data-act=addext]').click();
+  await page.waitForSelector('#extBox .ext-opt:has-text("pppppppp")');
+  await page.locator('#fExtId').fill('esto no es un id'); await page.locator('[data-act=addext]').click();
+  await page.waitForSelector('.hint.warn:has-text("identificador")');
+  await page.locator('#saveBtn').click(); await page.waitForFunction(() => !document.querySelector('#drawer') || document.querySelector('#drawer').hidden);
+  st = JSON.parse(fs.readFileSync(path.join(DATA, 'clone-to.json'), 'utf8')); ci = st.instances.find((i) => i.name === 'Chrome · ServiceRocket');
+  assert.equal(ci.chromeExts.length, 2); assert.deepEqual(ci.firstRunUrls, ['https://chromewebstore.google.com/detail/pppppppppppppppppppppppppppppppp'], 'solo la extensión nueva queda pendiente');
+  ok('clon de Chrome: lista extensiones, elige una, abre con su perfil y la tienda solo la primera vez, y se puede editar');
 
   // Ajustes + tema claro
   await page.locator('[data-nav=settings]').click(); await page.locator('[data-act=theme][data-v=light]').click();

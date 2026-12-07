@@ -15,6 +15,7 @@ const { launchWindows } = require('./core/winlaunch');
 const { findProcs, startTaskbarHelper, msixInfo } = require('./core/winproc');
 const winclone = require('./core/winclone');
 const linuxdesktop = require('./core/linuxdesktop');
+const chromeext = require('./core/chromeext');
 const { createUpdater } = require('./core/updater');
 const i18n = require('./i18n');
 const { t } = i18n;
@@ -53,7 +54,7 @@ function iconPng256(id) { try { return nativeImage.createFromBuffer(fs.readFileS
 /** Windows: deja lista la copia independiente de la app (su propio .exe con tu icono y nombre). */
 const cloneJobs = new Map(); // id -> promesa en curso (evita copiar dos veces a la vez)
 function ensureClone(inst, info = {}) {
-  if (!isWin || inst.mode === 'isolated') return Promise.resolve(null);
+  if (!isWin || inst.mode === 'isolated' || inst.kind === 'chrome') return Promise.resolve(null); // Chrome no se copia: se abre el original con perfil propio (así sigue actualizándose solo)
   if (cloneJobs.has(inst.id)) return cloneJobs.get(inst.id);
   const job = ensureCloneNow(inst, info).finally(() => cloneJobs.delete(inst.id));
   cloneJobs.set(inst.id, job);
@@ -67,16 +68,21 @@ async function ensureCloneNow(inst, info = {}) {
   return r;
 }
 
+/** Las páginas de la tienda de un clon de Chrome se abren una sola vez (el primer arranque); luego se limpian. */
+function clearFirstRun(id) { const i = store.get(id); if (i && (i.firstRunUrls || []).length) store.update(id, { firstRunUrls: [] }); }
+const storeUrls = (exts) => (exts || []).map((e) => chromeext.STORE_URL(e.id));
+
 async function doLaunch(id) {
   const inst = store.get(id);
   if (!inst) throw new Error(t('main.noInstance'));
   if (!fs.existsSync(inst.appPath || '') && !inst.msix) throw new Error(t('main.appMissing', { path: inst.appPath }));
-  if (running.has(id) && process.platform !== 'win32') return { already: true, pid: running.get(id) };
+  if (running.has(id) && process.platform !== 'win32' && !(inst.firstRunUrls || []).length) return { already: true, pid: running.get(id) };
   if (isWin) {
     logLine(`LANZAR ${inst.name} (Windows${inst.msix ? ', MSIX ' + inst.msix.aumid : ''})`);
     try {
       const r = await launchWindows({ inst, root: root(), log: logLine, deps: { ensureClone }, setStrategy: (n) => store.update(id, { winStrategy: n }) });
       store.update(id, { lastLaunched: Date.now() });
+      clearFirstRun(id);
       try { launchTaskbarHelper(store.get(id) || inst); } catch (e) { logLine('  ayudante de barra de tareas no iniciado: ' + e.message); }
       running.set(id, r.pid); notifyStatus(id);
       const iv = setInterval(async () => { const p = await findProcs(r.baseDir); if (!p.length) { clearInterval(iv); running.delete(id); notifyStatus(id); } }, 8000);
@@ -95,6 +101,7 @@ async function doLaunch(id) {
   logLine(`  OK pid ${r.pid}`);
   if (spec.via === 'direct') { running.set(id, r.pid); notifyStatus(id); }
   store.update(id, { lastLaunched: Date.now() });
+  clearFirstRun(id);
   return { pid: r.pid, warnings: spec.warnings };
 }
 
@@ -128,11 +135,11 @@ function winShortcutTargets(inst) {
   const d = dirsFor(root(), inst.id);
   if (inst.winCloneExe && fs.existsSync(inst.winCloneExe)) {
     // La copia independiente es una aplicación por sí sola: el acceso directo la abre a ella, sin pasar por Clone To.
-    return { target: inst.winCloneExe, args: [`--user-data-dir="${d.profile}"`, ...splitArgs(inst.extraArgs || '').map((a) => (/\s/.test(a) ? `"${a}"` : a))].join(' '), workDir: path.dirname(inst.winCloneExe) };
+    return { target: inst.winCloneExe, args: [`--user-data-dir="${d.profile}"`, ...[...splitArgs(inst.extraArgs || ''), ...chromeext.chromeArgs(inst, { withUrls: false })].map((a) => (/\s/.test(a) ? `"${a}"` : a))].join(' '), workDir: path.dirname(inst.winCloneExe) };
   }
   const direct = inst.mode === 'electron' && !inst.msix && inst.appPath;
   if (direct) {
-    return { target: inst.appPath, args: [`--user-data-dir="${d.profile}"`, ...splitArgs(inst.extraArgs || '').map((a) => (/\s/.test(a) ? `"${a}"` : a))].join(' '), workDir: path.dirname(inst.appPath) };
+    return { target: inst.appPath, args: [`--user-data-dir="${d.profile}"`, ...[...splitArgs(inst.extraArgs || ''), ...chromeext.chromeArgs(inst, { withUrls: false })].map((a) => (/\s/.test(a) ? `"${a}"` : a))].join(' '), workDir: path.dirname(inst.appPath) };
   }
   const self = process.execPath;
   const dev = !app.isPackaged;
@@ -166,13 +173,14 @@ async function makeShortcuts(inst) {
     }
     if (sharedIco) cleanupIcons(iconDir, sharedIco);
   } else if (isMac) {
+    if (inst.kind === 'chrome') throw new Error(t('main.chromeMacShortcut'));
     let png = null; try { png = fs.readFileSync(iconFile(inst.id)); } catch {}
     const dest = await runMacClone(inst, png, inst.macClonePath);
     store.update(inst.id, { macClonePath: dest });
     made.push(dest);
   } else {
     // Linux: lanzador .desktop con el nombre e icono del clon (menú de aplicaciones; se puede anclar al dock).
-    const spec = buildLaunch({ platform: process.platform, inst, root: root() });
+    const spec = buildLaunch({ platform: process.platform, inst, root: root(), withUrls: false });
     const env = {}; for (const [k, v] of Object.entries(spec.env)) if (process.env[k] !== v) env[k] = v;
     made.push(linuxdesktop.writeLauncher({ id: inst.id, name: inst.name, comment: `${inst.appName} (Clone To)`, command: spec.command, args: spec.args, env, icon: fs.existsSync(iconFile(inst.id)) ? iconFile(inst.id) : undefined, workDir: spec.cwd }));
   }
@@ -282,6 +290,11 @@ function registerIpc() {
       mode, extraArgs: String(p.extraArgs || '').trim(), color: p.color || '#3fd6b5', emoji: p.emoji || '', iconStyle: p.iconStyle || 'original', hue: Number(p.hue) || 0, notes: String(p.notes || '').slice(0, 500),
       createdAt: Date.now(), lastLaunched: null, shortcuts: [],
     };
+    if (a.chrome) {
+      // Clon de Chrome: perfil propio + las extensiones elegidas, que se instalan desde la tienda en el primer arranque.
+      const exts = chromeext.cleanSelection(p.extensions);
+      Object.assign(inst, { kind: 'chrome', mode: 'electron', chromeExts: exts, firstRunUrls: storeUrls(exts) });
+    }
     const d = dirsFor(root(), id);
     for (const k of Object.values(d)) fs.mkdirSync(k, { recursive: true });
     writeIcon(id, p.iconPng);
@@ -300,6 +313,14 @@ function registerIpc() {
     for (const k of ['color', 'emoji', 'notes', 'extraArgs']) if (p[k] !== undefined) patch[k] = k === 'notes' ? String(p[k]).slice(0, 500) : String(p[k]);
     if (p.mode) patch.mode = p.mode === 'isolated' ? 'isolated' : 'electron';
     if (p.iconPng) writeIcon(id, p.iconPng);
+    if (cur.kind === 'chrome') {
+      patch.mode = 'electron';
+      if (p.extensions !== undefined) {
+        const exts = chromeext.cleanSelection(p.extensions); const had = new Set((cur.chromeExts || []).map((e) => e.id));
+        patch.chromeExts = exts;
+        patch.firstRunUrls = Array.from(new Set([...(cur.firstRunUrls || []), ...storeUrls(exts.filter((e) => !had.has(e.id)))])).filter((u) => exts.some((e) => u.endsWith(e.id)));
+      }
+    }
     store.update(id, patch);
     let shortcutError = null;
     const after = store.get(id);
@@ -316,6 +337,7 @@ function registerIpc() {
     if (!cur) throw new Error(t('main.noInstance'));
     const nid = crypto.randomBytes(4).toString('hex');
     const copy = { ...cur, id: nid, name: cleanName(cur.name + ' (copia)'), createdAt: Date.now(), lastLaunched: null, shortcuts: [], macClonePath: undefined };
+    if (cur.kind === 'chrome') copy.firstRunUrls = storeUrls(cur.chromeExts); // el perfil de la copia está vacío: hay que volver a instalar las extensiones
     for (const k of Object.values(dirsFor(root(), nid))) fs.mkdirSync(k, { recursive: true });
     try { fs.copyFileSync(iconFile(id), iconFile(nid)); } catch {}
     store.add(copy);
@@ -335,6 +357,20 @@ function registerIpc() {
     return true;
   });
 
+  h('chrome:extensions', () => {
+    const ud = chromeext.chromeUserData();
+    return { userData: ud, found: fs.existsSync(ud), list: chromeext.readExtensions(ud) };
+  });
+  h('chrome:parseId', (s) => chromeext.parseExtensionId(s));
+  // Vuelve a abrir en el clon la página de la tienda de cada extensión elegida (si el clon está abierto, las abre en él).
+  h('inst:openExtensions', async (id) => {
+    const inst = store.get(id);
+    if (!inst) throw new Error(t('main.noInstance'));
+    if (inst.kind !== 'chrome') throw new Error(t('main.notChrome'));
+    if (!(inst.chromeExts || []).length) throw new Error(t('main.extNone'));
+    store.update(id, { firstRunUrls: storeUrls(inst.chromeExts) });
+    return doLaunch(id);
+  });
   h('inst:launch', (id) => doLaunch(id));
   h('inst:openData', async (id) => { const d = dirsFor(root(), id).base; fs.mkdirSync(d, { recursive: true }); const r = await shell.openPath(d); if (r) throw new Error(r); return true; });
   h('inst:reveal', (id) => { const i = store.get(id); const t = (i && (i.macClonePath || i.appPath)) || null; if (t) shell.showItemInFolder(t); return true; });
