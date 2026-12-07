@@ -50,6 +50,10 @@ jobs:
             dist/Clone-To-*.zip
             dist/Clone-To-*.AppImage
             dist/Clone-To-*.deb
+            dist/*.blockmap
+            dist/latest.yml
+            dist/latest-mac.yml
+            dist/latest-linux.yml
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

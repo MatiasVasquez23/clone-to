@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const DEFAULTS = { version: 1, settings: { theme: 'dark', language: 'auto', confirmDelete: true }, instances: [] };
+const DEFAULTS = { version: 1, settings: { theme: 'dark', language: 'auto', autoUpdate: true, confirmDelete: true }, instances: [] };
 
 /** Persistencia JSON atómica (escribe a .tmp y renombra). Si el archivo está corrupto, lo respalda. */
 class Store {

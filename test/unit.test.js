@@ -255,3 +255,54 @@ test('Linux: el lanzador .desktop usa nombre, icono, perfil propio y escapa bien
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-desk-')); const f = writeLauncher({ id: 'ab12', name: 'X', command: '/bin/app', dir });
   assert.equal(path.basename(f), 'clone-to-ab12.desktop'); if (process.platform !== 'win32') assert.ok(fs.statSync(f).mode & 0o100, 'ejecutable'); // Windows no tiene bit de ejecución
 });
+
+// ---- actualizaciones
+function fakeUpdater(res = { updateInfo: { version: '1.0.1' } }) {
+  const EventEmitter = require('events'); const u = new EventEmitter();
+  u.calls = []; u.checkForUpdates = async () => { u.calls.push('check'); u.emit('checking-for-update'); if (res === 'err') { const e = new Error('net::ERR_INTERNET_DISCONNECTED\n at x'); u.emit('error', e); throw e; } if (res.updateInfo.version === '1.0.0') u.emit('update-not-available', res.updateInfo); else u.emit('update-available', res.updateInfo); return res; };
+  u.downloadUpdate = async () => { u.calls.push('download'); u.emit('download-progress', { percent: 42.4 }); u.emit('update-downloaded', { version: '1.0.1' }); };
+  u.quitAndInstall = (...a) => u.calls.push('install:' + a.join(','));
+  return u;
+}
+const mkUpd = (au, o = {}) => { const { createUpdater } = require('../src/core/updater'); const sent = []; const opened = []; let auto = o.auto !== false; const up = createUpdater({ autoUpdater: au, packaged: o.packaged !== false, canAuto: o.canAuto !== false, getAuto: () => auto, send: (s) => sent.push(s), openPage: (u) => opened.push(u) }); return { up, sent, opened, setAuto: (v) => { auto = v; } }; };
+
+test('actualizador: con «automático» descarga sola y queda lista para instalar', async () => {
+  const au = fakeUpdater(); const { up, sent } = mkUpd(au);
+  assert.equal(au.autoDownload, true);
+  await up.check();
+  assert.equal(sent[sent.length - 1].status, 'downloading'); assert.equal(sent[sent.length - 1].version, '1.0.1');
+  au.emit('download-progress', { percent: 63.2 }); assert.equal(up.state().percent, 63);
+  au.emit('update-downloaded', { version: '1.0.1' }); assert.equal(up.state().status, 'ready');
+  up.install(); assert.deepEqual(au.calls.filter((c) => c.startsWith('install')), ['install:true,true']);
+});
+test('actualizador: en manual avisa y solo descarga cuando se pide', async () => {
+  const au = fakeUpdater(); const { up } = mkUpd(au, { auto: false });
+  assert.equal(au.autoDownload, false); await up.check(); assert.equal(up.state().status, 'available');
+  await up.download(); assert.equal(up.state().status, 'ready'); assert.ok(au.calls.includes('download'));
+});
+test('actualizador: sin novedades queda «al día»; un error de red no rompe y se puede reintentar', async () => {
+  let au = fakeUpdater({ updateInfo: { version: '1.0.0' } }); let m = mkUpd(au); await m.up.check(); assert.equal(m.up.state().status, 'none');
+  au = fakeUpdater('err'); m = mkUpd(au); await m.up.check(); assert.equal(m.up.state().status, 'error'); assert.doesNotMatch(m.up.state().error, /\n/);
+  await m.up.check(); assert.equal(au.calls.filter((c) => c === 'check').length, 2, 'reintenta');
+});
+test('actualizador: en macOS/.deb (sin instalación automática) avisa y abre la página de descarga', async () => {
+  const au = fakeUpdater(); const { up, opened } = mkUpd(au, { canAuto: false });
+  assert.equal(au.autoDownload, false); await up.check(); assert.equal(up.state().status, 'available');
+  await up.download(); assert.deepEqual(opened, [require('../src/core/updater').RELEASES_PAGE]); assert.ok(!au.calls.includes('download'));
+});
+test('actualizador: en modo desarrollo no hace nada', async () => {
+  const au = fakeUpdater(); const { up } = mkUpd(au, { packaged: false }); await up.check(); assert.equal(up.state().status, 'dev'); assert.deepEqual(au.calls, []);
+});
+test('actualizador: el empaquetado publica en GitHub Releases y la CI sube los metadatos', () => {
+  const fs = require('fs'); const pkg = JSON.parse(fs.readFileSync(require('path').join(__dirname, '../package.json'), 'utf8'));
+  assert.equal(pkg.build.publish[0].provider, 'github'); assert.ok(pkg.build.publish[0].owner && pkg.build.publish[0].repo); assert.ok(pkg.dependencies['electron-updater']);
+  const ci = fs.readFileSync(require('path').join(__dirname, '../ci/build.yml'), 'utf8'); for (const f of ['latest.yml', 'latest-mac.yml', 'latest-linux.yml', '.blockmap']) assert.ok(ci.includes(f), 'CI debe subir ' + f);
+});
+test('actualizador: compara versiones y, sin instalación automática, consulta la última publicada', async () => {
+  const { cmpVersion, createUpdater } = require('../src/core/updater');
+  assert.ok(cmpVersion('1.0.10', '1.0.9') > 0); assert.ok(cmpVersion('v2.0.0', '1.9.9') > 0); assert.equal(cmpVersion('1.0.0', 'v1.0.0'), 0); assert.ok(cmpVersion('1.0.0', '1.0.1') < 0);
+  const mk = (latest, canAuto = false) => { const sent = []; const au = fakeUpdater(); const up = createUpdater({ autoUpdater: au, packaged: true, canAuto, getAuto: () => true, send: (s) => sent.push(s), openPage() {}, version: '1.0.0', fetchLatest: async () => { if (latest === 'err') throw new Error('GitHub 403'); return latest; } }); return { up, au }; };
+  let m = mk('v1.1.0'); await m.up.check(); assert.equal(m.up.state().status, 'available'); assert.equal(m.up.state().version, '1.1.0'); assert.deepEqual(m.au.calls, [], 'no usa electron-updater');
+  m = mk('v1.0.0'); await m.up.check(); assert.equal(m.up.state().status, 'none');
+  m = mk('err'); await m.up.check(); assert.equal(m.up.state().status, 'error');
+});

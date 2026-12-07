@@ -91,6 +91,11 @@ let step = 0; const ok = (m) => console.log(`  ✔ ${++step}. ${m}`);
   await page.screenshot({ path: `${SHOT}/06-ajustes-claro.png` });
   await page.locator('[data-act=theme][data-v=dark]').click(); await page.locator('[data-nav=clones]').click(); ok('ajustes y cambio de tema');
 
+  // Actualizaciones: en desarrollo la sección existe pero indica que solo funciona instalada
+  await page.locator('[data-nav=settings]').click();
+  assert.ok(await page.locator('#updLine', { hasText: 'app instalada' }).isVisible(), 'sección de actualizaciones visible');
+  assert.ok(await page.locator('[data-act=updCheck][disabled]').isVisible()); await page.locator('[data-nav=clones]').click(); ok('ajustes: sección de actualizaciones');
+
   // Idioma: español por defecto (CLONETO_LANG=es) → cambiar a inglés → volver a automático
   assert.equal(await page.locator('html').getAttribute('lang'), 'es');
   await page.locator('[data-nav=settings]').click();

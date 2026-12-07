@@ -15,6 +15,7 @@ const { launchWindows } = require('./core/winlaunch');
 const { findProcs, startTaskbarHelper, msixInfo } = require('./core/winproc');
 const winclone = require('./core/winclone');
 const linuxdesktop = require('./core/linuxdesktop');
+const { createUpdater } = require('./core/updater');
 const i18n = require('./i18n');
 const { t } = i18n;
 
@@ -30,6 +31,7 @@ const headlessLaunchId = launchIdx > -1 ? process.argv[launchIdx + 1] : null;
 
 let win = null;
 let store = null;
+let updater = null;
 const running = new Map(); // id -> pid (solo lanzamientos directos, donde el proceso es el de la app)
 let discoverCache = null;
 
@@ -197,6 +199,27 @@ function applyLanguage() {
   return l;
 }
 
+// Actualizador: solo en la app instalada. Windows y AppImage se actualizan solos; macOS y .deb avisan y abren la descarga.
+function setupUpdater() {
+  let autoUpdater;
+  if (app.isPackaged) { try { ({ autoUpdater } = require('electron-updater')); autoUpdater.logger = { info: (m) => logLine('Actualizador: ' + m), warn: (m) => logLine('Actualizador: ' + m), error: (m) => logLine('Actualizador: ' + m), debug() {} }; } catch (e) { logLine('Actualizador no disponible: ' + e.message); } }
+  const noop = Object.assign(new (require('events'))(), { checkForUpdates: async () => null });
+  updater = createUpdater({
+    autoUpdater: autoUpdater || noop, packaged: app.isPackaged,
+    canAuto: isWin || (process.platform === 'linux' && !!process.env.APPIMAGE),
+    getAuto: () => store.settings().autoUpdate !== false, version: app.getVersion(),
+    fetchLatest: () => new Promise((resolve, reject) => {
+      const rq = require('https').get('https://api.github.com/repos/MatiasVasquez23/clone-to/releases/latest', { headers: { 'User-Agent': 'Clone-To', Accept: 'application/vnd.github+json' }, timeout: 15000 }, (res) => {
+        let b = ''; res.on('data', (c) => { b += c; }); res.on('end', () => { try { if (res.statusCode !== 200) throw new Error('GitHub ' + res.statusCode); resolve(JSON.parse(b).tag_name); } catch (e) { reject(e); } });
+      });
+      rq.on('timeout', () => rq.destroy(new Error('timeout'))); rq.on('error', reject);
+    }),
+    send: (s) => { if (win && !win.isDestroyed()) win.webContents.send('update:status', s); },
+    openPage: (u) => shell.openExternal(u), log: logLine,
+  });
+  updater.start();
+}
+
 function registerIpc() {
   const h = (ch, fn) => ipcMain.handle(ch, async (_e, ...a) => { try { return { ok: true, data: await fn(...a) }; } catch (e) { return { ok: false, error: String(e && e.message || e) }; } });
 
@@ -204,8 +227,12 @@ function registerIpc() {
   h('settings:get', () => store.settings());
   h('settings:set', (p) => {
     if (p && p.language !== undefined && p.language !== 'auto' && !i18n.LOCALES[p.language]) p = { ...p, language: 'auto' };
-    const s = store.setSettings(p); nativeTheme.themeSource = s.theme === 'light' ? 'light' : 'dark'; applyLanguage(); return s;
+    const s = store.setSettings(p); nativeTheme.themeSource = s.theme === 'light' ? 'light' : 'dark'; applyLanguage(); if (updater) updater.applyAuto(); return s;
   });
+  h('update:state', () => updater.state());
+  h('update:check', () => updater.check());
+  h('update:download', () => updater.download());
+  h('update:install', () => updater.install());
   h('i18n:get', () => ({ lang: i18n.getLang(), dict: i18n.dictFor(), languages: i18n.available() }));
   h('open:external', (url) => { if (/^https:\/\//.test(url)) shell.openExternal(url); });
 
@@ -343,6 +370,7 @@ async function boot() {
   }
   nativeTheme.themeSource = store.settings().theme === 'light' ? 'light' : 'dark';
   registerIpc();
+  setupUpdater();
   if (!isMac) Menu.setApplicationMenu(null);
   createWindow();
   // Una vez por versión: regenera los accesos directos de Windows (icono nuevo con nombre único + refresco de caché de iconos).

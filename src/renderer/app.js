@@ -24,7 +24,7 @@ const hydrateIcons = (root = document) => root.querySelectorAll('[data-i]').forE
 const COLORS = ['#3fd6b5', '#5b8cff', '#a86bff', '#ff6bb0', '#ff7a59', '#ffb84d', '#8bd450', '#9aa6b2'];
 const EMOJIS = ['💼', '🏠', '🧪', '🚀', '🎮', '🎧', '📚', '💡', '🔒', '⭐', '🧠', '🛠️', '🎨', '📈', '🌍', '☕', '🔥', '🧩', '👤', '🏢'];
 
-const S = { view: 'clones', list: [], apps: null, appIcons: new Map(), settings: { theme: 'dark' }, info: {}, fresh: null, langs: [] };
+const S = { view: 'clones', list: [], apps: null, appIcons: new Map(), settings: { theme: 'dark' }, info: {}, fresh: null, langs: [], upd: { status: 'idle' } };
 
 /* ---------- utilidades ---------- */
 function toast(msg, err = false) {
@@ -117,6 +117,7 @@ function viewSettings() {
   <section class="panel"><h3>${T('set.general')}</h3>
     <div class="setting"><div class="grow"><b>${T('set.theme')}</b><small>${T('set.themeSub')}</small></div><div class="seg" role="group" aria-label="${esc(T('set.theme'))}"><button data-act="theme" data-v="dark" aria-pressed="${S.settings.theme !== 'light'}">${T('set.dark')}</button><button data-act="theme" data-v="light" aria-pressed="${S.settings.theme === 'light'}">${T('set.light')}</button></div></div>
     <div class="setting"><div class="grow"><b>${T('set.language')}</b><small>${T('set.languageSub')}</small></div><select id="fLang" class="select" aria-label="${esc(T('set.language'))}">${langs.map((l) => `<option value="${esc(l.code)}"${l.code === cur ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}</select></div>
+    <div class="setting"><div class="grow"><b>${T('upd.title')}</b><small id="updLine">${esc(updLine())}</small></div>${updControls()}</div>
     <div class="setting"><div class="grow"><b>${T('set.dataDir')}</b><small class="mono">${esc(S.info.dataDir || '')}</small></div></div>
     <div class="setting"><div class="grow"><b>${T('set.log')}</b><small class="mono">${esc(S.logPath || '')}</small></div></div></section>
   <section class="panel"><h3>${T('set.how')}</h3><ul class="notes">
@@ -126,6 +127,37 @@ function viewSettings() {
     <li>${T('set.how.msix')}</li></ul></section>
   <section class="panel"><div class="setting"><div class="grow"><b>${esc(T('set.about', { version: S.info.version || '' }))}</b><small>Made by Matías Vásquez Gatica</small></div></div></section>`;
 }
+
+/* ---------- actualizaciones ---------- */
+function updLine() {
+  const u = S.upd; const v = u.version || '';
+  switch (u.status) {
+    case 'checking': return T('upd.checking');
+    case 'none': return T('upd.none', { version: S.info.version });
+    case 'available': return T('upd.available', { version: v });
+    case 'downloading': return T('upd.downloading', { version: v, n: u.percent || 0 });
+    case 'ready': return T('upd.ready', { version: v });
+    case 'error': return T('upd.error', { error: u.error || '' });
+    case 'dev': return T('upd.dev');
+    default: return T('upd.idle', { version: S.info.version });
+  }
+}
+function updControls() {
+  const u = S.upd; const auto = S.settings.autoUpdate !== false;
+  const btn = u.status === 'ready' ? `<button class="btn primary sm" data-act="updInstall">${T('upd.restart')}</button>`
+    : u.status === 'available' ? `<button class="btn primary sm" data-act="updDownload">${T(u.canAuto ? 'upd.download' : 'upd.openPage')}</button>`
+    : `<button class="btn sm" data-act="updCheck"${['checking', 'downloading', 'dev'].includes(u.status) ? ' disabled' : ''}>${T('upd.check')}</button>`;
+  return `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end">${u.canAuto === false ? '' : `<div class="seg" role="group" aria-label="${esc(T('upd.auto'))}" title="${esc(T('upd.autoSub'))}"><button data-act="updAuto" data-v="1" aria-pressed="${auto}">${T('upd.autoOn')}</button><button data-act="updAuto" data-v="0" aria-pressed="${!auto}">${T('upd.autoOff')}</button></div>`}${btn}</div>`;
+}
+function updBar() {
+  const u = S.upd; const el = $('#updBar'); if (!el) return;
+  const show = u.status === 'ready' || u.status === 'available' || u.status === 'downloading';
+  el.hidden = !show; if (!show) return;
+  el.innerHTML = u.status === 'ready' ? `<div><b>${T('upd.bar.ready', { version: esc(u.version || '') })}</b></div><button class="btn primary sm" data-act="updInstall">${T('upd.restart')}</button>`
+    : u.status === 'available' ? `<div><b>${T('upd.bar.available', { version: esc(u.version || '') })}</b></div><button class="btn primary sm" data-act="updDownload">${T(u.canAuto ? 'upd.download' : 'upd.openPage')}</button>`
+    : `<div><b>${T('upd.bar.downloading', { n: u.percent || 0 })}</b></div>`;
+}
+function onUpdate(u) { S.upd = u; updBar(); if (S.view === 'settings' && !D) render(); }
 
 /* ---------- menú y confirmaciones ---------- */
 function showMenu(id, anchor) {
@@ -309,6 +341,10 @@ document.addEventListener('click', async (e) => {
         const r = await confirmDlg({ title: T('del.title', { name: inst.name }), body: T('del.body'), ok: T('del.ok'), danger: true, check: T('del.check') });
         if (!r) return; await call(api.remove(id, { deleteData: r.checked })); await refreshList(); return void toast(T('toast.removed'));
       }
+      case 'updCheck': S.upd = { ...S.upd, status: 'checking' }; if (S.view === 'settings') render(); onUpdate(await call(api.updateCheck())); return;
+      case 'updDownload': onUpdate(await call(api.updateDownload())); return;
+      case 'updInstall': return void (await call(api.updateInstall()));
+      case 'updAuto': S.settings = await call(api.setSettings({ autoUpdate: t.dataset.v === '1' })); return render();
       case 'theme': S.settings = await call(api.setSettings({ theme: t.dataset.v })); return render();
       case 'pickapp': { const a = S.apps.find((x) => x.id === t.dataset.aid); D.app = a; D.baseUrl = S.appIcons.get(a.id) || null; if (!D.name) D.name = `${a.name} 2`; D.mode = a.electron || a.msix ? 'electron' : 'isolated'; touch(); return drawDrawer(); }
       case 'changeapp': D.app = null; return drawDrawer();
@@ -341,6 +377,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && D && e.target.id === 'fName') saveDrawer();
 });
 $('#scrim').addEventListener('click', closeDrawer);
+api.onUpdate(onUpdate);
 api.onStatus(({ id, running }) => { const i = S.list.find((x) => x.id === id); if (i) { i.running = running; if (S.view === 'clones') render(); } });
 setInterval(() => { if (S.view === 'clones' && S.list.length && !D) render(); }, 60000);
 
@@ -348,6 +385,7 @@ setInterval(() => { if (S.view === 'clones' && S.list.length && !D) render(); },
 function staticText() {
   document.querySelectorAll('[data-t]').forEach((e) => { e.textContent = T(e.dataset.t); });
   document.querySelectorAll('[data-t-aria]').forEach((e) => e.setAttribute('aria-label', T(e.dataset.tAria)));
+  updBar();
   if (S.info.version) $('#verLabel').textContent = T('ver.label', { version: S.info.version, build: S.info.build });
 }
 async function loadI18n() {
@@ -355,7 +393,7 @@ async function loadI18n() {
 }
 
 (async function init() {
-  S.info = await call(api.info()); S.settings = await call(api.settings()); await loadI18n();
+  S.info = await call(api.info()); S.settings = await call(api.settings()); await loadI18n(); S.upd = await call(api.updateState()); updBar();
   S.logPath = await call(api.logPath()); S.list = await call(api.list()); render();
   api.discover(false).then((r) => { if (r.ok) S.apps = r.data; }); // precalienta la lista
   window.__ready = true;

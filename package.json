@@ -1,7 +1,7 @@
 {
   "name": "clone-to",
   "productName": "Clone To",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Clone apps on your desktop to run several accounts at once (Windows, macOS, Linux). / Clona aplicaciones para usar varias cuentas a la vez.",
   "author": {
     "name": "Matías Vásquez Gatica",
@@ -85,7 +85,15 @@
     "asarUnpack": [
       "assets/tools/**"
     ],
-    "artifactName": "Clone-To-${version}-${os}-${arch}.${ext}"
+    "artifactName": "Clone-To-${version}-${os}-${arch}.${ext}",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "MatiasVasquez23",
+        "repo": "clone-to",
+        "releaseType": "release"
+      }
+    ]
   },
   "devDependencies": {
     "electron": "^45.6.1",
@@ -99,5 +107,8 @@
     "claude",
     "slack",
     "discord"
-  ]
+  ],
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
 }

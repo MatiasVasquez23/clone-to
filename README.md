@@ -44,6 +44,16 @@ Grab the installer for your system from the **[latest release](../../releases/la
 
 You can change the language in **Settings → Language** (Automatic, Español, English).
 
+### Updates
+
+Clone To checks GitHub Releases for new versions and updates itself.
+
+- **Windows and Linux (AppImage):** the update downloads in the background and installs when you close Clone To, or right away with **Restart and update**. Your clones are not touched.
+- **macOS and Linux (.deb):** the app is not code-signed / cannot replace itself, so it tells you a new version exists and opens the download page.
+- Turn automatic downloads off in **Settings → Updates**, and use **Check for updates** whenever you want.
+
+Versions before 1.0.1 do not include the updater: install 1.0.1 or newer once and it updates itself from then on.
+
 ### Platform status
 
 | | Windows | macOS | Linux |
@@ -70,11 +80,7 @@ Windows also has `./build-win.ps1 -Install`, which tests, builds and installs in
 
 ### Releasing (maintainers)
 
-Push a tag and GitHub Actions builds the three installers and attaches them to a release:
-
-```bash
-git tag v1.0.0 && git push origin v1.0.0
-```
+Run `.\publicar-version.ps1 "What changed"` (Windows). It runs the tests, bumps the version, tags it and pushes; GitHub Actions builds the three installers and attaches them to a release, and installed copies update themselves. Manually: `npm version patch`, then `git tag vX.Y.Z && git push origin main vX.Y.Z`.
 
 ### Adding a language
 
@@ -115,6 +121,16 @@ Baja el instalador para tu sistema desde la **[última versión](../../releases/
 
 El idioma se cambia en **Ajustes → Idioma** (Automático, Español, English).
 
+### Actualizaciones
+
+Clone To revisa las Releases de GitHub y se actualiza solo.
+
+- **Windows y Linux (AppImage):** la actualización se descarga en segundo plano y se instala al cerrar Clone To, o al momento con **Reiniciar y actualizar**. Tus clones no se tocan.
+- **macOS y Linux (.deb):** la app no está firmada / no puede reemplazarse sola, así que te avisa que hay una versión nueva y abre la página de descarga.
+- Puedes desactivar la descarga automática en **Ajustes → Actualizaciones** y usar **Buscar actualización** cuando quieras.
+
+Las versiones anteriores a la 1.0.1 no traen el actualizador: instala la 1.0.1 o una más nueva una vez y desde ahí se actualiza sola.
+
 ### Estado por plataforma
 
 | | Windows | macOS | Linux |
@@ -141,11 +157,7 @@ En Windows también existe `./build-win.ps1 -Install`, que prueba, compila e ins
 
 ### Publicar una versión (mantenedor)
 
-Sube una etiqueta y GitHub Actions compila los tres instaladores y los adjunta a una Release:
-
-```bash
-git tag v1.0.0 && git push origin v1.0.0
-```
+Ejecuta `.\publicar-version.ps1 "Qué cambió"` (Windows): corre las pruebas, sube el número de versión, crea la etiqueta y la envía; GitHub Actions compila los tres instaladores y los adjunta a una Release, y las copias instaladas se actualizan solas. A mano: `npm version patch` y luego `git tag vX.Y.Z && git push origin main vX.Y.Z`.
 
 ### Añadir un idioma
 

@@ -207,3 +207,7 @@ dialog.confirm label{display:flex;gap:9px;margin-top:14px;align-items:flex-start
 
 .select{background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-s);padding:7px 10px;color:var(--ink);min-width:200px;cursor:pointer}
 .select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.upd-bar{margin:0 12px 12px;padding:10px 12px;border:1px solid var(--accent);border-radius:var(--r-s);background:color-mix(in oklab,var(--accent) 12%,transparent);display:flex;flex-direction:column;gap:8px;font-size:13px}
+.upd-bar[hidden]{display:none}
+.btn[disabled]{opacity:.55;cursor:default}
