@@ -303,7 +303,7 @@ function registerIpc() {
     writeIcon(id, p.iconPng);
     store.add(inst);
     let shortcutError = null;
-    if (p.makeShortcut) { try { await makeShortcuts(store.get(id)); } catch (e) { shortcutError = String(e.message || e); } }
+    if (p.makeShortcut && inst.kind !== 'chrome') { try { await makeShortcuts(store.get(id)); } catch (e) { shortcutError = String(e.message || e); } }
     return { inst: toView(store.get(id)), shortcutError };
   });
 

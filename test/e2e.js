@@ -105,17 +105,24 @@ let step = 0; const ok = (m) => console.log(`  ✔ ${++step}. ${m}`);
   assert.ok(await page.locator('#extBox .ext-opt', { hasText: 'Claude Test Ext' }).isVisible(), 'resuelve el nombre traducido');
   assert.ok(await page.locator('#extBox .ext-opt.off', { hasText: 'Extension manual' }).isVisible(), 'la cargada a mano no se puede elegir');
   assert.ok(await page.locator('#extBox .ext-opt.off input').isDisabled());
+  assert.equal(await page.locator('#fShort').count(), 0, 'un clon de extensión no ofrece crear accesos directos');
+  await page.evaluate(() => { const b = document.querySelector('.d-body'); b.style.maxHeight = '260px'; b.style.overflow = 'auto'; b.scrollTop = 140; });
+  const topBefore = await page.evaluate(() => document.querySelector('.d-body').scrollTop);
+  assert.ok(topBefore > 0, 'la prueba parte con el panel desplazado');
   await page.locator('#extBox .ext-opt', { hasText: 'Claude Test Ext' }).locator('input').check();
+  assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('ext-chk')), true, 'la casilla marcada conserva el foco');
+  assert.equal(await page.evaluate(() => document.querySelector('.d-body').scrollTop), topBefore, 'marcar una extensión no mueve la lista hacia arriba');
   assert.equal(await page.locator('#fName').inputValue(), 'Claude Test Ext · 2', 'el nombre del clon sale de la extensión');
   await page.locator('#fName').fill('Chrome · ServiceRocket');
   await page.screenshot({ path: `${SHOT}/08-clon-chrome.png` });
-  await page.locator('#fShort').uncheck(); await page.locator('#saveBtn').click();
+  const before = new Set(fs.readdirSync(OUT));
+  await page.locator('#saveBtn').click();
   await page.waitForSelector('.row:has-text("Chrome · ServiceRocket")');
   assert.ok(await page.locator('.row:has-text("Chrome · ServiceRocket")', { hasText: '1 extensión' }).isVisible(), 'la fila muestra cuántas extensiones lleva');
   let st = JSON.parse(fs.readFileSync(path.join(DATA, 'clone-to.json'), 'utf8')); let ci = st.instances.find((i) => i.name === 'Chrome · ServiceRocket');
   assert.equal(ci.kind, 'chrome'); assert.equal(ci.mode, 'electron'); assert.deepEqual(ci.chromeExts.map((e) => e.id), [EID]); assert.deepEqual(ci.firstRunUrls, [`https://chromewebstore.google.com/detail/${EID}`]);
-  const before = new Set(fs.readdirSync(OUT));
-  await page.locator('.row:has-text("Chrome · ServiceRocket") [data-act=launch]').click();
+  assert.deepEqual(ci.shortcuts || [], [], 'un clon de Chrome no crea accesos directos');
+  // Al crear el clon se abre solo (sin pulsar «Abrir»)
   let cinf = null; const dl = Date.now() + 40000;
   while (Date.now() < dl && !cinf) { const nf = fs.readdirSync(OUT).filter((f) => f.endsWith('.json') && !before.has(f)); if (nf.length) cinf = JSON.parse(fs.readFileSync(path.join(OUT, nf[0]), 'utf8')); else await sleep(400); }
   assert.ok(cinf, 'el clon de Chrome se abrió');

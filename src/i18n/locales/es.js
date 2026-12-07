@@ -218,7 +218,7 @@ module.exports = {
   'menu.exts': 'Abrir páginas de las extensiones',
   'toast.extOpening': 'Abriendo las extensiones de {name}…',
   'toast.extOpened': 'Listo: en el clon, pulsa «Agregar a Chrome» en cada extensión.',
-  'toast.extHint': 'Al abrir el clon se abrirá la tienda de cada extensión: pulsa «Agregar a Chrome» e inicia sesión con la otra cuenta.',
+  'toast.extHint': 'Abriendo el clon: en la página de cada extensión pulsa «Agregar a Chrome» e inicia sesión con la otra cuenta.',
   'main.notChrome': 'Este clon no es un clon de Chrome.',
   'main.extNone': 'Este clon no tiene extensiones elegidas. Edítalo y marca las que quieras.',
   'main.chromeMacShortcut': 'En macOS el clon de Chrome se abre desde Clone To; el acceso directo propio llega en una próxima versión.',

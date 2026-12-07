@@ -209,7 +209,7 @@ module.exports = {
   'menu.exts': 'Open the extensions pages',
   'toast.extOpening': 'Opening the extensions of {name}…',
   'toast.extOpened': 'Done: in the clone, press “Add to Chrome” on each extension.',
-  'toast.extHint': "When you open the clone, each extension's store page opens: press “Add to Chrome” and sign in with the other account.",
+  'toast.extHint': "Opening the clone: on each extension's page press “Add to Chrome” and sign in with the other account.",
   'main.notChrome': 'This clone is not a Chrome clone.',
   'main.extNone': 'This clone has no extensions selected. Edit it and tick the ones you want.',
   'main.chromeMacShortcut': "On macOS the Chrome clone opens from Clone To; its own shortcut comes in a later version.",

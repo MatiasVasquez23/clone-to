@@ -164,7 +164,7 @@ function showMenu(id, anchor) {
   const i = S.list.find((x) => x.id === id); if (!i) return;
   const m = $('#menu'); const mac = S.info.platform === 'darwin';
   const exts = i.kind === 'chrome' ? `<button role="menuitem" data-act="exts" data-id="${id}">${ic('link')}${T('menu.exts')}</button>` : '';
-  m.innerHTML = `${exts}<button role="menuitem" data-act="shortcut" data-id="${id}">${ic('link')}${mac ? T('menu.shortcut.mac') : T('menu.shortcut.win')}</button>
+  m.innerHTML = `${exts}${i.kind === 'chrome' ? '' : `<button role="menuitem" data-act="shortcut" data-id="${id}">${ic('link')}${mac ? T('menu.shortcut.mac') : T('menu.shortcut.win')}</button>`}
     <button role="menuitem" data-act="data" data-id="${id}">${ic('folder')}${T('menu.data')}</button>
     <button role="menuitem" data-act="reveal" data-id="${id}">${ic('reveal')}${T(mac ? 'menu.reveal.mac' : 'menu.reveal.win')}</button>
     <button role="menuitem" data-act="dup" data-id="${id}">${ic('copy')}${T('menu.dup')}</button><div class="sep"></div>
@@ -269,6 +269,8 @@ function drawDrawer(listOnly = false) {
   const mac = S.info.platform === 'darwin';
   const hasApp = !!D.app;
   const el = $('#drawer');
+  // Al redibujar el panel se conserva dónde estabas (desplazamiento y casilla enfocada): marcar una extensión no debe llevarte arriba.
+  const keep = { body: el.querySelector('.d-body')?.scrollTop || 0, ext: el.querySelector('#extBox')?.scrollTop || 0, eid: document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('ext-chk') ? document.activeElement.dataset.eid : null };
   el.innerHTML = `<div class="d-head"><h2 id="drawerTitle">${T(D.editing ? 'dr.edit' : 'dr.new')}</h2><button class="iconbtn" data-act="close" aria-label="${esc(T('dr.close'))}">${ic('x')}</button></div>
   <div class="d-body">
     ${D.editing ? '' : `<div class="tabs"><div class="seg" role="group" aria-label="${esc(T('dr.tab.aria'))}"><button data-act="tab" data-v="app" aria-pressed="${D.tab === 'app'}">${T('dr.tab.apps')}</button><button data-act="tab" data-v="ext" aria-pressed="${D.tab === 'ext'}">${T('dr.tab.ext')}</button></div></div>`}
@@ -296,9 +298,12 @@ function drawDrawer(listOnly = false) {
       <div class="field"><label for="fArgs">${T('dr.args')}</label><input id="fArgs" type="text" value="${esc(D.extraArgs)}" placeholder="--disable-gpu" autocomplete="off"><small>${T('dr.argsHint')}</small></div>
       <div class="field"><label for="fNotes">${T('dr.notes')}</label><textarea id="fNotes" maxlength="500" placeholder="${esc(T('dr.notesPh'))}">${esc(D.notes)}</textarea></div></div></details></section>
   </div>
-  <div class="d-foot">${D.editing ? '<span class="grow"></span>' : `<label class="check grow"><input type="checkbox" id="fShort" ${D.makeShortcut ? 'checked' : ''}><span>${T(mac ? 'dr.makeShort.mac' : S.info.platform === 'linux' ? 'dr.makeShort.linux' : 'dr.makeShort.win')}</span></label>`}
+  <div class="d-foot">${D.editing || D.chrome || D.tab === 'ext' ? '<span class="grow"></span>' : `<label class="check grow"><input type="checkbox" id="fShort" ${D.makeShortcut ? 'checked' : ''}><span>${T(mac ? 'dr.makeShort.mac' : S.info.platform === 'linux' ? 'dr.makeShort.linux' : 'dr.makeShort.win')}</span></label>`}
     <button class="btn" data-act="close">${T('dlg.cancel')}</button><button class="btn primary" data-act="save" id="saveBtn">${T(D.editing ? 'dr.save.edit' : 'dr.save.new')}</button></div>`;
   hydrateIcons(el); lazyIcons(); refreshPreview();
+  const b = el.querySelector('.d-body'); if (b) b.scrollTop = keep.body;
+  const x = el.querySelector('#extBox'); if (x) x.scrollTop = keep.ext;
+  if (keep.eid) { const c = [...el.querySelectorAll('.ext-chk')].find((i) => i.dataset.eid === keep.eid); if (c) c.focus({ preventScroll: true }); }
 }
 function modeHint() {
   if (!D.app) return '';
@@ -355,10 +360,10 @@ async function saveDrawer() {
     let res;
     const wasChromeNew = !D.editing && D.chrome && D.exts.length;
     if (D.editing) res = await call(api.update(D.id, { name: D.name, color: D.color, emoji: D.emoji, mode: D.mode, extraArgs: D.extraArgs, notes: D.notes, iconPng, iconStyle: D.style, hue: D.hue, extensions: D.chrome ? D.exts : undefined }));
-    else res = await call(api.create({ app: D.app, name: D.name, color: D.color, emoji: D.emoji, mode: D.mode, extraArgs: D.extraArgs, notes: D.notes, iconPng, iconStyle: D.style, hue: D.hue, extensions: D.chrome ? D.exts : undefined, makeShortcut: !!$('#fShort')?.checked }));
+    else res = await call(api.create({ app: D.app, name: D.name, color: D.color, emoji: D.emoji, mode: D.mode, extraArgs: D.extraArgs, notes: D.notes, iconPng, iconStyle: D.style, hue: D.hue, extensions: D.chrome ? D.exts : undefined, makeShortcut: D.chrome ? false : !!$('#fShort')?.checked }));
     S.fresh = res.inst.id; closeDrawer(); await refreshList(); setTimeout(() => { S.fresh = null; }, 1500);
     if (res.shortcutError) toast(T('toast.shortcutFail', { error: res.shortcutError }), true); else toast(T(D?.editing ? 'toast.saved' : 'toast.created'));
-    if (wasChromeNew) toast(T('toast.extHint'));
+    if (wasChromeNew) { toast(T('toast.extHint')); call(api.launch(res.inst.id)).then(refreshList).catch(() => {}); }
   } catch { if (D) { D.busy = false; btn.disabled = false; btn.textContent = T(D.editing ? 'dr.save.edit' : 'dr.save.new'); } }
 }
 
