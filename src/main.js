@@ -79,12 +79,12 @@ function pickChromeProfile(dir) {
   return pr ? { dir: pr.dir, name: pr.name, email: pr.email || '' } : null;
 }
 /** Clon de Chrome sobre un perfil que ya existe: se abre Chrome en ese perfil; la tienda solo para lo que aún no tiene (o todo, con «Configurar»). */
-async function launchChromeProfile(id, all = false) {
+async function launchChromeProfile(id) {
   const inst = store.get(id);
   const ud = chromeext.chromeUserData();
   const prof = chromeext.listProfiles(ud).find((x) => x.dir === inst.chromeProfile.dir);
   if (!prof) throw new Error(t('main.chromeProfileGone', { name: inst.chromeProfile.name }));
-  const missing = (inst.chromeExts || []).filter((e) => all || !chromeext.profileHasExt(ud, prof.dir, e.id));
+  const missing = (inst.chromeExts || []).filter((e) => !chromeext.profileHasExt(ud, prof.dir, e.id));
   const spec = chromeext.buildProfileLaunch({ platform: process.platform, appPath: inst.execPath || inst.appPath, profileDir: prof.dir, urls: missing.map((e) => chromeext.STORE_URL(e.id)) });
   logLine(`LANZAR ${inst.name} [perfil de Chrome ${prof.dir}] ${spec.args.join(' ').slice(0, 300)}`);
   await new Promise((resolve, reject) => {
@@ -92,13 +92,13 @@ async function launchChromeProfile(id, all = false) {
     child.once('error', reject); child.once('spawn', () => { child.unref(); resolve(); });
   });
   store.update(id, { lastLaunched: Date.now(), firstRunUrls: [] });
-  return { profile: prof.dir };
+  return { profile: prof.dir, allInstalled: !missing.length };
 }
 
-async function doLaunch(id, all = false) {
+async function doLaunch(id) {
   const inst = store.get(id);
   if (!inst) throw new Error(t('main.noInstance'));
-  if (inst.kind === 'chrome' && inst.chromeProfile) return launchChromeProfile(id, all);
+  if (inst.kind === 'chrome' && inst.chromeProfile) return launchChromeProfile(id);
   if (!fs.existsSync(inst.appPath || '') && !inst.msix) throw new Error(t('main.appMissing', { path: inst.appPath }));
   if (running.has(id) && process.platform !== 'win32' && !(inst.firstRunUrls || []).length) return { already: true, pid: running.get(id) };
   if (isWin) {
@@ -397,7 +397,7 @@ function registerIpc() {
     if (inst.kind !== 'chrome') throw new Error(t('main.notChrome'));
     if (!(inst.chromeExts || []).length) throw new Error(t('main.extNone'));
     store.update(id, { firstRunUrls: storeUrls(inst.chromeExts) });
-    return doLaunch(id, true);
+    return doLaunch(id);
   });
   h('inst:launch', (id) => doLaunch(id));
   h('inst:openData', async (id) => { const d = dirsFor(root(), id).base; fs.mkdirSync(d, { recursive: true }); const r = await shell.openPath(d); if (r) throw new Error(r); return true; });

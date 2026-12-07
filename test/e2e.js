@@ -170,11 +170,17 @@ let step = 0; const ok = (m) => console.log(`  ✔ ${++step}. ${m}`);
   try { process.kill(pinf.pid); } catch {}
   const beforeC = new Set(fs.readdirSync(OUT));
   await page.locator('.row:has-text("Claude · Personal") [data-act=exts]').click();
+  assert.ok(await page.locator('.toast', { hasText: 'ya está instalada' }).first().waitFor({ timeout: 20000 }).then(() => true), '«Configurar» avisa que la extensión ya está en ese perfil y no abre la tienda');
   let cfg = null; const dc = Date.now() + 40000;
-  while (Date.now() < dc && !cfg) { cfg = fs.readdirSync(OUT).filter((f) => f.endsWith('.json') && !beforeC.has(f)).map((f) => JSON.parse(fs.readFileSync(path.join(OUT, f), 'utf8'))).find((j) => j.argv.some((a) => a.includes('chromewebstore')) && j.argv.some((a) => a.startsWith('--profile-directory'))) || null; if (!cfg) await sleep(400); }
-  assert.ok(cfg && cfg.argv.includes('--profile-directory=Default') && cfg.argv.includes(`https://chromewebstore.google.com/detail/${EID}`), '«Configurar» abre la página de la extensión en ese perfil');
+  while (Date.now() < dc && !cfg) { cfg = fs.readdirSync(OUT).filter((f) => f.endsWith('.json') && !beforeC.has(f)).map((f) => JSON.parse(fs.readFileSync(path.join(OUT, f), 'utf8'))).find((j) => j.argv.some((a) => a.startsWith('--profile-directory'))) || null; if (!cfg) await sleep(400); }
+  assert.ok(cfg && cfg.argv.includes('--profile-directory=Default') && !cfg.argv.some((a) => a.includes('chromewebstore')), '«Configurar» abre ese perfil sin ir a la tienda cuando la extensión ya está');
   try { process.kill(cfg.pid); } catch {}
   await sleep(600);
+  // Un clon con «perfil nuevo» no tiene perfil elegido: «Configurar» abre la edición para elegirlo
+  await page.locator('.row:has-text("Chrome · ServiceRocket") [data-act=exts]').click();
+  await page.waitForSelector('#fProfile');
+  assert.ok(await page.locator('.toast', { hasText: 'Elige primero el perfil' }).first().isVisible(), 'pide elegir un perfil');
+  await page.locator('[data-act=close]').first().click();
   ok('clon de Chrome con un perfil existente: lo elige, abre Chrome en ese perfil y «Configurar» abre la extensión');
 
   // Ajustes + tema claro

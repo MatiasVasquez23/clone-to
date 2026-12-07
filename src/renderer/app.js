@@ -364,8 +364,8 @@ async function saveDrawer() {
     const wasChromeNew = !D.editing && D.chrome && D.exts.length;
     if (D.editing) res = await call(api.update(D.id, { name: D.name, color: D.color, emoji: D.emoji, mode: D.mode, extraArgs: D.extraArgs, notes: D.notes, iconPng, iconStyle: D.style, hue: D.hue, extensions: D.chrome ? D.exts : undefined, chromeProfile: D.chrome ? D.profile : undefined }));
     else res = await call(api.create({ app: D.app, name: D.name, color: D.color, emoji: D.emoji, mode: D.mode, extraArgs: D.extraArgs, notes: D.notes, iconPng, iconStyle: D.style, hue: D.hue, extensions: D.chrome ? D.exts : undefined, chromeProfile: D.chrome ? D.profile : undefined, makeShortcut: D.chrome ? false : !!$('#fShort')?.checked }));
-    S.fresh = res.inst.id; closeDrawer(); await refreshList(); setTimeout(() => { S.fresh = null; }, 1500);
-    if (res.shortcutError) toast(T('toast.shortcutFail', { error: res.shortcutError }), true); else toast(T(D?.editing ? 'toast.saved' : 'toast.created'));
+    const wasEditing = !!D.editing; S.fresh = res.inst.id; closeDrawer(); await refreshList(); setTimeout(() => { S.fresh = null; }, 1500);
+    if (res.shortcutError) toast(T('toast.shortcutFail', { error: res.shortcutError }), true); else toast(T(wasEditing ? 'toast.saved' : 'toast.created'));
     if (wasChromeNew) { toast(T('toast.extHint')); call(api.launch(res.inst.id)).then(refreshList).catch(() => {}); }
   } catch { if (D) { D.busy = false; btn.disabled = false; btn.textContent = T(D.editing ? 'dr.save.edit' : 'dr.save.new'); } }
 }
@@ -414,7 +414,7 @@ document.addEventListener('click', async (e) => {
       case 'emoji': D.emoji = D.emoji === t.dataset.v ? '' : t.dataset.v; touch(); return drawDrawer();
       case 'mode': D.mode = t.dataset.v; return drawDrawer();
       case 'logo': { const u = await call(api.pickLogo()); if (!u) return; await loadImg(u); D.logoUrl = u; touch(); return drawDrawer(); }
-      case 'exts': { hideMenu(); toast(T('toast.extOpening', { name: inst.name })); await call(api.openExtensions(id)); toast(T('toast.extOpened')); return void setTimeout(refreshList, 600); }
+      case 'exts': { hideMenu(); if (!inst.chromeProfile) { toast(T('toast.pickProfileFirst')); return openDrawer(inst); } toast(T('toast.extOpening', { name: inst.name })); const rr = await call(api.openExtensions(id)); toast(T(rr && rr.allInstalled ? 'toast.extInstalled' : 'toast.extOpened')); return void setTimeout(refreshList, 600); }
       case 'addext': {
         const v = $('#fExtId').value; const eid = await call(api.chromeParseId(v)); D.extErr = '';
         if (!eid) { D.extErr = T('ext.badId'); return drawDrawer(); }
