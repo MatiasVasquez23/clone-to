@@ -194,7 +194,7 @@ async function openDrawer(inst) {
   D = {
     editing, id: inst?.id, app: inst ? { name: inst.appName, path: inst.appPath, msix: inst.msix, electron: inst.mode === 'electron' } : null,
     name: inst?.name || '', color: inst?.color || COLORS[0], emoji: inst?.emoji || '', style: inst ? (inst.iconStyle || 'badge') : 'original', hue: inst?.hue || 0, logoUrl: null, baseUrl: null,
-    tab: 'app', profile: inst ? (inst.chromeProfile ? inst.chromeProfile.dir : '__new') : undefined, nameTouched: !!inst, second: !!inst?.claudeSecond, chrome: inst?.kind === 'chrome', exts: (inst?.chromeExts || []).map((e) => ({ ...e })), extErr: '',
+    tab: 'app', profile: inst ? (inst.chromeProfile ? inst.chromeProfile.dir : '__new') : undefined, nameTouched: !!inst, second: inst ? !!inst.claudeSecond : undefined, chrome: inst?.kind === 'chrome', exts: (inst?.chromeExts || []).map((e) => ({ ...e })), extErr: '',
     mode: inst?.mode || 'electron', extraArgs: inst?.extraArgs || '', notes: inst?.notes || '', makeShortcut: true, filter: '', busy: false, previewTick: 0, iconTouched: !editing,
   };
   if (editing) { D.baseUrl = null; D.existingIcon = inst.iconDataUrl; D.iconTouched = false; }
@@ -233,6 +233,8 @@ function extOptHtml(e) {
     <span class="nm"><b>${esc(e.name)}</b><small>${esc(e.version ? 'v' + e.version : '')}${e.enabled === false ? ' · ' + esc(T('ext.disabled')) : ''}${ok ? '' : ' · ' + esc(T('ext.noStore'))}</small></span>
     <input type="checkbox" class="ext-chk" data-eid="${esc(e.id)}" ${on ? 'checked' : ''} ${ok ? '' : 'disabled'} aria-label="${esc(e.name)}"></label>`;
 }
+const CLAUDE_EXT = 'fcoeoabgfenejglbffodgkkbkcdhcgfn';
+const secondOn = () => (D.second !== undefined ? !!D.second : (D.exts || []).some((e) => e.id === CLAUDE_EXT));
 function extSection() {
   const list = (S.chrome && S.chrome.list) || [];
   const extra = D.exts.filter((x) => !list.some((e) => e.id === x.id)).map((x) => ({ ...x, version: '', store: true, icon: null }));
@@ -244,7 +246,7 @@ function extSection() {
   const profs = (S.chrome && S.chrome.profiles) || [];
   const profSel = S.chrome === null ? '' : `<section class="sec"><h4>${T('ext.profile.title')}</h4><div class="hint" style="margin:0 0 10px">${T('ext.profile.sub')}</div>
     <select id="fProfile" aria-label="${esc(T('ext.profile.title'))}">${D.profile === undefined ? `<option value="" selected disabled>${esc(T('ext.profile.pick'))}</option>` : ''}${profs.map((x) => `<option value="${esc(x.dir)}" ${D.profile === x.dir ? 'selected' : ''}>${esc(x.name)}${x.email ? ' · ' + esc(x.email) : ''}</option>`).join('')}<option value="__new" ${D.profile === '__new' ? 'selected' : ''}>${esc(T('ext.profile.new'))}</option></select></section>`;
-  const secSel = S.chrome === null ? '' : `<section class="sec"><h4>${T('ext.second.title')}</h4><label class="check"><input type="checkbox" id="fSecond" ${D.second ? 'checked' : ''}><span>${T('ext.second.label')}</span></label><div class="hint" style="margin:8px 0 0">${T('ext.second.sub')}</div></section>`;
+  const secSel = S.chrome === null ? '' : `<section class="sec"><h4>${T('ext.second.title')}</h4><label class="check"><input type="checkbox" id="fSecond" ${secondOn() ? 'checked' : ''}><span>${T('ext.second.label')}</span></label><div class="hint" style="margin:8px 0 0">${T('ext.second.sub')}</div></section>`;
   return profSel + secSel + `<section class="sec"><h4>${T(pick ? 'ext.pick.title' : 'ext.title')}</h4><div class="hint" style="margin:0 0 10px">${T(pick ? 'ext.pick.sub' : 'ext.sub')}</div>${noChrome}
     <div class="ext-list" id="extBox" role="group" aria-label="${esc(T('ext.title'))}">${body}</div>
     <div style="display:flex;gap:8px;margin-top:10px"><input id="fExtId" type="text" placeholder="${esc(T('ext.add.ph'))}" autocomplete="off" aria-label="${esc(T('ext.add.aria'))}" style="flex:1"><button class="btn sm" data-act="addext">${T('ext.add.btn')}</button><button class="btn sm ghost" data-act="rescanext">${T('dr.rescan')}</button></div>
@@ -363,8 +365,8 @@ async function saveDrawer() {
     }
     let res;
     const wasChromeNew = !D.editing && D.chrome && D.exts.length;
-    if (D.editing) res = await call(api.update(D.id, { name: D.name, color: D.color, emoji: D.emoji, mode: D.mode, extraArgs: D.extraArgs, notes: D.notes, iconPng, iconStyle: D.style, hue: D.hue, extensions: D.chrome ? D.exts : undefined, chromeProfile: D.chrome ? D.profile : undefined, claudeSecond: D.chrome ? !!D.second : undefined }));
-    else res = await call(api.create({ app: D.app, name: D.name, color: D.color, emoji: D.emoji, mode: D.mode, extraArgs: D.extraArgs, notes: D.notes, iconPng, iconStyle: D.style, hue: D.hue, extensions: D.chrome ? D.exts : undefined, chromeProfile: D.chrome ? D.profile : undefined, makeShortcut: D.chrome ? false : !!$('#fShort')?.checked }));
+    if (D.editing) res = await call(api.update(D.id, { name: D.name, color: D.color, emoji: D.emoji, mode: D.mode, extraArgs: D.extraArgs, notes: D.notes, iconPng, iconStyle: D.style, hue: D.hue, extensions: D.chrome ? D.exts : undefined, chromeProfile: D.chrome ? D.profile : undefined, claudeSecond: D.chrome ? secondOn() : undefined }));
+    else res = await call(api.create({ app: D.app, name: D.name, color: D.color, emoji: D.emoji, mode: D.mode, extraArgs: D.extraArgs, notes: D.notes, iconPng, iconStyle: D.style, hue: D.hue, extensions: D.chrome ? D.exts : undefined, chromeProfile: D.chrome ? D.profile : undefined, claudeSecond: D.chrome ? secondOn() : undefined, makeShortcut: D.chrome ? false : !!$('#fShort')?.checked }));
     const wasEditing = !!D.editing; S.fresh = res.inst.id; closeDrawer(); await refreshList(); setTimeout(() => { S.fresh = null; }, 1500);
     if (res.shortcutError) toast(T('toast.shortcutFail', { error: res.shortcutError }), true); else toast(T(wasEditing ? 'toast.saved' : 'toast.created'));
     if (wasChromeNew) { toast(T('toast.extHint')); call(api.launch(res.inst.id)).then(refreshList).catch(() => {}); }
@@ -415,7 +417,7 @@ document.addEventListener('click', async (e) => {
       case 'emoji': D.emoji = D.emoji === t.dataset.v ? '' : t.dataset.v; touch(); return drawDrawer();
       case 'mode': D.mode = t.dataset.v; return drawDrawer();
       case 'logo': { const u = await call(api.pickLogo()); if (!u) return; await loadImg(u); D.logoUrl = u; touch(); return drawDrawer(); }
-      case 'exts': { hideMenu(); if (!inst.chromeProfile) { toast(T('toast.pickProfileFirst')); return openDrawer(inst); } toast(T('toast.extOpening', { name: inst.name })); const rr = await call(api.openExtensions(id)); toast(T(rr && rr.needsLoad ? 'toast.secondLoad' : rr && rr.copyDir ? 'toast.secondOpened' : rr && rr.allInstalled ? 'toast.extInstalled' : 'toast.extOpened')); return void setTimeout(refreshList, 600); }
+      case 'exts': { hideMenu(); if (!inst.chromeProfile) { toast(T('toast.pickProfileFirst')); return openDrawer(inst); } toast(T('toast.extOpening', { name: inst.name })); const rr = await call(api.openExtensions(id)); toast(T(rr && rr.loaded ? 'toast.secondReady' : rr && rr.needsLoad ? 'toast.secondLoad' : rr && rr.copyDir ? 'toast.secondOpened' : rr && rr.allInstalled ? 'toast.extInstalled' : 'toast.extOpened')); return void setTimeout(refreshList, 600); }
       case 'addext': {
         const v = $('#fExtId').value; const eid = await call(api.chromeParseId(v)); D.extErr = '';
         if (!eid) { D.extErr = T('ext.badId'); return drawDrawer(); }

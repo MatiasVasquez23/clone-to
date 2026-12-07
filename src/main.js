@@ -17,6 +17,7 @@ const winclone = require('./core/winclone');
 const linuxdesktop = require('./core/linuxdesktop');
 const chromeext = require('./core/chromeext');
 const claudeclone = require('./core/claudeclone');
+const chromeload = require('./core/chromeload');
 const { createUpdater } = require('./core/updater');
 const i18n = require('./i18n');
 const { t } = i18n;
@@ -93,7 +94,7 @@ async function launchChromeProfile(id) {
     if (src) {
       loadExt = claudeclone.buildSecondCopy(src, path.join(root(), 'claude-copies', id)).dir;
       // Chrome reciente ignora --load-extension: si la copia aún no está cargada en el perfil, se abre chrome://extensions y se deja la carpeta lista.
-      if (!chromeext.profileHasUnpacked(ud, prof.dir, loadExt)) { needsLoad = true; try { clipboard.writeText(loadExt); shell.openPath(loadExt); } catch {} }
+      if (!chromeext.profileHasUnpacked(ud, prof.dir, loadExt)) needsLoad = true;
     }
     else if (!missing.some((e) => e.id === claudeclone.ORIGINAL_ID)) missing.push({ id: claudeclone.ORIGINAL_ID });
   }
@@ -104,7 +105,16 @@ async function launchChromeProfile(id) {
     child.once('error', reject); child.once('spawn', () => { child.unref(); resolve(); });
   });
   store.update(id, { lastLaunched: Date.now(), firstRunUrls: [] });
-  return { profile: prof.dir, allInstalled: !missing.length, copyDir: loadExt, needsLoad };
+  let loaded = false;
+  if (needsLoad) {
+    // Chrome no permite cargar extensiones sin empaquetar desde la línea de comandos: se hace desde su página de extensiones.
+    const r = await chromeload.run({ folder: loadExt, workDir: path.join(app.getPath('userData'), 'automation') });
+    logLine('  carga de la copia de Claude: ' + (r.ok ? 'terminó' : 'falló') + '\n    ' + r.log.replace(/\n/g, '\n    '));
+    for (let i = 0; i < 20 && !loaded; i++) { loaded = chromeext.profileHasUnpacked(ud, prof.dir, loadExt); if (!loaded) await new Promise((r2) => setTimeout(r2, 750)); }
+    logLine('  copia de Claude cargada en el perfil: ' + loaded);
+    if (!loaded) { try { clipboard.writeText(loadExt); shell.openPath(loadExt); } catch {} }
+  }
+  return { profile: prof.dir, allInstalled: !missing.length, copyDir: loadExt, needsLoad: needsLoad && !loaded, loaded: needsLoad && loaded };
 }
 
 async function doLaunch(id) {
@@ -332,7 +342,7 @@ function registerIpc() {
     if (a.chrome) {
       // Clon de Chrome: perfil propio + las extensiones elegidas, que se instalan desde la tienda en el primer arranque.
       const exts = chromeext.cleanSelection(p.extensions);
-      Object.assign(inst, { kind: 'chrome', mode: 'electron', chromeExts: exts, firstRunUrls: storeUrls(exts), chromeProfile: pickChromeProfile(p.chromeProfile), claudeSecond: !!p.claudeSecond });
+      Object.assign(inst, { kind: 'chrome', mode: 'electron', chromeExts: exts, firstRunUrls: storeUrls(exts), chromeProfile: pickChromeProfile(p.chromeProfile), claudeSecond: p.claudeSecond !== undefined ? !!p.claudeSecond : exts.some((e) => e.id === claudeclone.ORIGINAL_ID) });
     }
     const d = dirsFor(root(), id);
     for (const k of Object.values(d)) fs.mkdirSync(k, { recursive: true });
