@@ -5,13 +5,15 @@ param([switch]$Install)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
-# Firma opcional con el mismo certificado de Connect To (si existe en tu equipo).
-$p12 = Join-Path $env:USERPROFILE 'ConnectTwo-firma\ConnectTwoSigning.p12'
-$pwf = Join-Path $env:USERPROFILE 'ConnectTwo-firma\p12-password.txt'
-if ((Test-Path $p12) -and (Test-Path $pwf)) {
+# Firma opcional del instalador. Si existe un archivo local build-local.ps1 (no se sube a GitHub),
+# se carga y puede definir $p12 (ruta del certificado .p12) y $pwf (archivo con su contrasena).
+$p12 = $null; $pwf = $null
+$local = Join-Path $PSScriptRoot 'build-local.ps1'
+if (Test-Path $local) { . $local }
+if ($p12 -and $pwf -and (Test-Path $p12) -and (Test-Path $pwf)) {
   $env:CSC_LINK = $p12
   $env:CSC_KEY_PASSWORD = (Get-Content $pwf -Raw).Trim()
-  Write-Host 'Firmando con ConnectTwoSigning.p12' -ForegroundColor Cyan
+  Write-Host 'Firmando el instalador con tu certificado' -ForegroundColor Cyan
 }
 
 npm install

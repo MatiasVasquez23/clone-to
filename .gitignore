@@ -9,3 +9,5 @@ test/shots/
 p12-password.txt
 .env
 diagnostico.txt
+build-local.ps1
+arreglar-identidad.ps1
