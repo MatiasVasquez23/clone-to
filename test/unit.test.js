@@ -394,3 +394,16 @@ test('Chrome: describePath marca Chrome como clonable con perfil propio', () => 
   const exe = path.join(dir, 'chrome.exe'); fs.writeFileSync(exe, 'x');
   const a = describePath(exe, 'win32'); assert.equal(a.chrome, true); assert.equal(a.electron, true); assert.equal(a.name, 'Google Chrome');
 });
+
+test('Chrome: perfiles con correo, extensión por perfil y apertura en un perfil existente', () => {
+  const ud = fakeChrome();
+  assert.equal(chromeext.profileHasExt(ud, 'Default', ID_A), true);
+  assert.equal(chromeext.profileHasExt(ud, 'Profile 1', ID_B), false, 'ese perfil no tiene la extensión B');
+  assert.equal(chromeext.profileHasExt(ud, '../x', ID_A), false, 'rechaza rutas raras');
+  const url = `https://chromewebstore.google.com/detail/${ID_A}`;
+  assert.deepEqual(chromeext.buildProfileLaunch({ platform: 'win32', appPath: 'C:\\C\\chrome.exe', profileDir: 'Profile 1', urls: [url, 'https://malo.example/'] }),
+    { command: 'C:\\C\\chrome.exe', args: ['--profile-directory=Profile 1', '--no-default-browser-check', url] });
+  assert.equal(chromeext.buildProfileLaunch({ platform: 'darwin', appPath: '/Applications/Google Chrome.app', profileDir: 'Default' }).command, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
+  w(path.join(ud, 'Local State'), { profile: { info_cache: { Default: { name: 'Personal', user_name: 'yo@ejemplo.com' } } } });
+  assert.equal(chromeext.listProfiles(ud).find((p) => p.dir === 'Default').email, 'yo@ejemplo.com');
+});

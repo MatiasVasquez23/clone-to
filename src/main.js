@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const { Store } = require('./core/store');
 const { buildLaunch, launch, dirsFor, splitArgs } = require('./core/launcher');
 const { discoverApps, describePath } = require('./core/discover');
@@ -72,9 +72,33 @@ async function ensureCloneNow(inst, info = {}) {
 function clearFirstRun(id) { const i = store.get(id); if (i && (i.firstRunUrls || []).length) store.update(id, { firstRunUrls: [] }); }
 const storeUrls = (exts) => (exts || []).map((e) => chromeext.STORE_URL(e.id));
 
-async function doLaunch(id) {
+/** Perfil de Chrome elegido para el clon (null = perfil nuevo y vacío con sesión aparte). */
+function pickChromeProfile(dir) {
+  if (!dir || dir === '__new') return null;
+  const pr = chromeext.listProfiles(chromeext.chromeUserData()).find((x) => x.dir === dir);
+  return pr ? { dir: pr.dir, name: pr.name, email: pr.email || '' } : null;
+}
+/** Clon de Chrome sobre un perfil que ya existe: se abre Chrome en ese perfil; la tienda solo para lo que aún no tiene (o todo, con «Configurar»). */
+async function launchChromeProfile(id, all = false) {
+  const inst = store.get(id);
+  const ud = chromeext.chromeUserData();
+  const prof = chromeext.listProfiles(ud).find((x) => x.dir === inst.chromeProfile.dir);
+  if (!prof) throw new Error(t('main.chromeProfileGone', { name: inst.chromeProfile.name }));
+  const missing = (inst.chromeExts || []).filter((e) => all || !chromeext.profileHasExt(ud, prof.dir, e.id));
+  const spec = chromeext.buildProfileLaunch({ platform: process.platform, appPath: inst.execPath || inst.appPath, profileDir: prof.dir, urls: missing.map((e) => chromeext.STORE_URL(e.id)) });
+  logLine(`LANZAR ${inst.name} [perfil de Chrome ${prof.dir}] ${spec.args.join(' ').slice(0, 300)}`);
+  await new Promise((resolve, reject) => {
+    const child = spawn(spec.command, spec.args, { detached: true, stdio: 'ignore' });
+    child.once('error', reject); child.once('spawn', () => { child.unref(); resolve(); });
+  });
+  store.update(id, { lastLaunched: Date.now(), firstRunUrls: [] });
+  return { profile: prof.dir };
+}
+
+async function doLaunch(id, all = false) {
   const inst = store.get(id);
   if (!inst) throw new Error(t('main.noInstance'));
+  if (inst.kind === 'chrome' && inst.chromeProfile) return launchChromeProfile(id, all);
   if (!fs.existsSync(inst.appPath || '') && !inst.msix) throw new Error(t('main.appMissing', { path: inst.appPath }));
   if (running.has(id) && process.platform !== 'win32' && !(inst.firstRunUrls || []).length) return { already: true, pid: running.get(id) };
   if (isWin) {
@@ -296,7 +320,7 @@ function registerIpc() {
     if (a.chrome) {
       // Clon de Chrome: perfil propio + las extensiones elegidas, que se instalan desde la tienda en el primer arranque.
       const exts = chromeext.cleanSelection(p.extensions);
-      Object.assign(inst, { kind: 'chrome', mode: 'electron', chromeExts: exts, firstRunUrls: storeUrls(exts) });
+      Object.assign(inst, { kind: 'chrome', mode: 'electron', chromeExts: exts, firstRunUrls: storeUrls(exts), chromeProfile: pickChromeProfile(p.chromeProfile) });
     }
     const d = dirsFor(root(), id);
     for (const k of Object.values(d)) fs.mkdirSync(k, { recursive: true });
@@ -318,6 +342,7 @@ function registerIpc() {
     if (p.iconPng) writeIcon(id, p.iconPng);
     if (cur.kind === 'chrome') {
       patch.mode = 'electron';
+      if (p.chromeProfile !== undefined) patch.chromeProfile = pickChromeProfile(p.chromeProfile);
       if (p.extensions !== undefined) {
         const exts = chromeext.cleanSelection(p.extensions); const had = new Set((cur.chromeExts || []).map((e) => e.id));
         patch.chromeExts = exts;
@@ -362,7 +387,7 @@ function registerIpc() {
 
   h('chrome:extensions', () => {
     const ud = chromeext.chromeUserData();
-    return { userData: ud, found: fs.existsSync(ud), list: chromeext.readExtensions(ud) };
+    return { userData: ud, found: fs.existsSync(ud), list: chromeext.readExtensions(ud), profiles: chromeext.listProfiles(ud) };
   });
   h('chrome:parseId', (s) => chromeext.parseExtensionId(s));
   // Vuelve a abrir en el clon la página de la tienda de cada extensión elegida (si el clon está abierto, las abre en él).
@@ -372,7 +397,7 @@ function registerIpc() {
     if (inst.kind !== 'chrome') throw new Error(t('main.notChrome'));
     if (!(inst.chromeExts || []).length) throw new Error(t('main.extNone'));
     store.update(id, { firstRunUrls: storeUrls(inst.chromeExts) });
-    return doLaunch(id);
+    return doLaunch(id, true);
   });
   h('inst:launch', (id) => doLaunch(id));
   h('inst:openData', async (id) => { const d = dirsFor(root(), id).base; fs.mkdirSync(d, { recursive: true }); const r = await shell.openPath(d); if (r) throw new Error(r); return true; });

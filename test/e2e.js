@@ -113,6 +113,10 @@ let step = 0; const ok = (m) => console.log(`  ✔ ${++step}. ${m}`);
   assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('ext-chk')), true, 'la casilla marcada conserva el foco');
   assert.equal(await page.evaluate(() => document.querySelector('.d-body').scrollTop), topBefore, 'marcar una extensión no mueve la lista hacia arriba');
   assert.equal(await page.locator('#fName').inputValue(), 'Claude Test Ext · 2', 'el nombre del clon sale de la extensión');
+  assert.equal(await page.locator('#fProfile option').count(), 3, 'pide elegir perfil: el de Chrome, "nuevo" y la indicación');
+  await page.locator('#saveBtn').click();
+  assert.ok(await page.locator('.toast', { hasText: 'Elige el perfil' }).first().isVisible(), 'no deja crear sin elegir un perfil');
+  await page.locator('#fProfile').selectOption('__new');
   await page.locator('#fName').fill('Chrome · ServiceRocket');
   await page.screenshot({ path: `${SHOT}/08-clon-chrome.png` });
   const before = new Set(fs.readdirSync(OUT));
@@ -145,6 +149,33 @@ let step = 0; const ok = (m) => console.log(`  ✔ ${++step}. ${m}`);
   st = JSON.parse(fs.readFileSync(path.join(DATA, 'clone-to.json'), 'utf8')); ci = st.instances.find((i) => i.name === 'Chrome · ServiceRocket');
   assert.equal(ci.chromeExts.length, 2); assert.deepEqual(ci.firstRunUrls, ['https://chromewebstore.google.com/detail/pppppppppppppppppppppppppppppppp'], 'solo la extensión nueva queda pendiente');
   ok('clon de Chrome: lista extensiones, elige una, abre con su perfil y la tienda solo la primera vez, y se puede editar');
+
+  // Clon de Chrome sobre un perfil que ya existe: abre Chrome en ese perfil (sin carpeta de datos propia); la tienda solo con «Configurar»
+  await page.locator('[data-act=new]').first().click();
+  await page.locator('[data-act=tab][data-v=ext]').click();
+  await page.waitForSelector('#extBox .ext-opt');
+  assert.ok((await page.locator('#fProfile').innerText()).includes('Personal'), 'lista los perfiles de Chrome que ya tienes');
+  await page.locator('#fProfile').selectOption('Default');
+  await page.locator('#extBox .ext-opt', { hasText: 'Claude Test Ext' }).locator('input').check();
+  await page.locator('#fName').fill('Claude · Personal');
+  const beforeP = new Set(fs.readdirSync(OUT));
+  await page.locator('#saveBtn').click();
+  await page.waitForSelector('.row:has-text("Claude · Personal")');
+  let pinf = null; const dp = Date.now() + 40000;
+  while (Date.now() < dp && !pinf) { pinf = fs.readdirSync(OUT).filter((f) => f.endsWith('.json') && !beforeP.has(f)).map((f) => JSON.parse(fs.readFileSync(path.join(OUT, f), 'utf8'))).find((j) => j.argv.some((a) => a.startsWith('--profile-directory'))) || null; if (!pinf) await sleep(400); }
+  assert.ok(pinf, 'el clon abre Chrome en el perfil elegido ' + JSON.stringify(JSON.parse(fs.readFileSync(path.join(DATA, 'clone-to.json'), 'utf8')).instances.find((i) => i.name === 'Claude · Personal')) + ' ' + fs.readdirSync(OUT).join(','));
+  assert.ok(pinf.argv.includes('--profile-directory=Default'), 'con el perfil elegido ' + JSON.stringify(pinf.argv));
+  assert.ok(!pinf.argv.some((a) => a.startsWith('--user-data-dir')), 'sin carpeta de datos propia: usa tu sesión real de ese perfil');
+  assert.ok(!pinf.argv.some((a) => a.includes('chromewebstore')), 'la extensión ya está en ese perfil: no abre la tienda');
+  try { process.kill(pinf.pid); } catch {}
+  const beforeC = new Set(fs.readdirSync(OUT));
+  await page.locator('.row:has-text("Claude · Personal") [data-act=exts]').click();
+  let cfg = null; const dc = Date.now() + 40000;
+  while (Date.now() < dc && !cfg) { cfg = fs.readdirSync(OUT).filter((f) => f.endsWith('.json') && !beforeC.has(f)).map((f) => JSON.parse(fs.readFileSync(path.join(OUT, f), 'utf8'))).find((j) => j.argv.some((a) => a.includes('chromewebstore')) && j.argv.some((a) => a.startsWith('--profile-directory'))) || null; if (!cfg) await sleep(400); }
+  assert.ok(cfg && cfg.argv.includes('--profile-directory=Default') && cfg.argv.includes(`https://chromewebstore.google.com/detail/${EID}`), '«Configurar» abre la página de la extensión en ese perfil');
+  try { process.kill(cfg.pid); } catch {}
+  await sleep(600);
+  ok('clon de Chrome con un perfil existente: lo elige, abre Chrome en ese perfil y «Configurar» abre la extensión');
 
   // Ajustes + tema claro
   await page.locator('[data-nav=settings]').click(); await page.locator('[data-act=theme][data-v=light]').click();

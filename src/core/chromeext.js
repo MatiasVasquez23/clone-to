@@ -45,10 +45,10 @@ function listProfiles(userData) {
   const ls = readJson(path.join(userData, 'Local State'));
   const cache = (ls && ls.profile && ls.profile.info_cache) || {};
   for (const [dir, info] of Object.entries(cache)) {
-    if (exists(path.join(userData, dir))) { out.push({ dir, name: (info && info.name) || dir }); seen.add(dir); }
+    if (exists(path.join(userData, dir))) { out.push({ dir, name: (info && info.name) || dir, email: String((info && info.user_name) || '') }); seen.add(dir); }
   }
   let names = []; try { names = fs.readdirSync(userData); } catch {}
-  for (const n of names) if ((n === 'Default' || /^Profile \d+$/.test(n)) && !seen.has(n) && exists(path.join(userData, n, 'Extensions'))) out.push({ dir: n, name: n });
+  for (const n of names) if ((n === 'Default' || /^Profile \d+$/.test(n)) && !seen.has(n) && exists(path.join(userData, n, 'Extensions'))) out.push({ dir: n, name: n, email: '' });
   return out;
 }
 
@@ -151,4 +151,20 @@ function chromeArgs(inst, { withUrls = true } = {}) {
   return [...FLAGS, ...urls];
 }
 
-module.exports = { isChromeApp, chromeUserData, listProfiles, readExtensions, parseExtensionId, cleanSelection, chromeArgs, STORE_URL, ID_RE, FLAGS };
+
+/** ¿Este perfil de Chrome ya tiene instalada la extensión? */
+function profileHasExt(userData, profileDir, id) {
+  return !!(ID_RE.test(String(id || '')) && /^[\w .-]+$/.test(String(profileDir || '')) && pickVersionDir(path.join(userData, profileDir, 'Extensions', id)));
+}
+
+/**
+ * Abrir Chrome en un perfil que ya tienes (sin carpeta de datos propia): ventana aparte con la sesión y la cuenta de ese perfil.
+ * urls: páginas de la tienda de las extensiones que se quieren agregar.
+ */
+function buildProfileLaunch({ platform = process.platform, appPath, profileDir, urls = [] }) {
+  const args = [`--profile-directory=${profileDir}`, '--no-default-browser-check', ...urls.filter((u) => /^https:\/\/chromewebstore\.google\.com\/detail\/[a-p]{32}$/.test(u))];
+  const command = platform === 'darwin' && /\.app\/?$/i.test(appPath) ? path.join(appPath, 'Contents', 'MacOS', 'Google Chrome') : appPath;
+  return { command, args };
+}
+
+module.exports = { profileHasExt, buildProfileLaunch, isChromeApp, chromeUserData, listProfiles, readExtensions, parseExtensionId, cleanSelection, chromeArgs, STORE_URL, ID_RE, FLAGS };
