@@ -434,3 +434,19 @@ test('detecta la extensión sin empaquetar cargada en el perfil', () => {
   fs.writeFileSync(path.join(ud, 'Default', 'Secure Preferences'), JSON.stringify({ extensions: { settings: { x: { path: 'c:\\a\\b\\' } } } }));
   assert.equal(ce.profileHasUnpacked(ud, 'Default', 'C:\\a\\b'), true);
 });
+
+test('control del navegador: prepara servidor y extensión, registra y desregistra sin tocar el resto de la configuración', () => {
+  const fs = require('fs'); const os = require('os'); const path = require('path'); const bm = require('../src/core/browsermcp');
+  const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-bm-u-')); const prof = path.join(ud, 'profile'); fs.mkdirSync(prof);
+  fs.writeFileSync(path.join(prof, 'claude_desktop_config.json'), JSON.stringify({ preferences: { a: 1 }, mcpServers: { otro: { command: 'x' } } }));
+  const info = bm.prepare(ud);
+  assert.ok(fs.existsSync(info.serverPath)); assert.equal(JSON.parse(fs.readFileSync(path.join(info.extDir, 'config.json'), 'utf8')).token, info.token);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(info.extDir, 'manifest.json'), 'utf8')).name, 'Clone To Browser');
+  assert.equal(bm.prepare(ud).token, info.token, 'el token se conserva');
+  bm.setRegistered(prof, true, info, 'C:\\Clone To.exe');
+  let c = JSON.parse(fs.readFileSync(path.join(prof, 'claude_desktop_config.json'), 'utf8'));
+  assert.equal(c.preferences.a, 1); assert.ok(c.mcpServers.otro); assert.equal(c.mcpServers['clone-to-browser'].env.CT_EXT_ID, info.extId); assert.equal(c.mcpServers['clone-to-browser'].env.ELECTRON_RUN_AS_NODE, '1');
+  assert.ok(bm.isRegistered(prof)); assert.ok(fs.existsSync(path.join(prof, 'claude_desktop_config.json.antes-de-clone-to')));
+  bm.setRegistered(prof, false, info, 'x'); c = JSON.parse(fs.readFileSync(path.join(prof, 'claude_desktop_config.json'), 'utf8'));
+  assert.ok(!bm.isRegistered(prof)); assert.ok(c.mcpServers.otro); assert.equal(c.preferences.a, 1);
+});

@@ -1,0 +1,47 @@
+const path = require('path'); const os = require('os');
+const { chromium } = require('playwright-core'); const bm = require('../src/core/browsermcp');
+const { spawn } = require('child_process'); const fs = require('fs'); const assert = require('assert');
+(async () => {
+  const ud = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-bm-')); const info = bm.prepare(ud); const ext = info.extDir; const prof = path.join(ud, 'claude-profile'); fs.mkdirSync(prof);
+  bm.setRegistered(prof, true, info, process.execPath); const reg = JSON.parse(fs.readFileSync(path.join(prof, 'claude_desktop_config.json'), 'utf8')).mcpServers['clone-to-browser']; assert.deepEqual(reg.args, [info.serverPath]);
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-site-')); for (const f of fs.readdirSync(path.join(__dirname, 'site'))) fs.copyFileSync(path.join(__dirname, 'site', f), path.join(site, f));
+  const http = spawn('python3', ['-m', 'http.server', '8765', '--directory', site], { stdio: 'ignore' });
+  const srv = spawn(process.execPath, reg.args, { env: { ...process.env, ...reg.env, ELECTRON_RUN_AS_NODE: '1' } });
+  srv.stderr.on('data', (d) => process.stderr.write('[srv] ' + d));
+  let buf = ''; const waiters = new Map(); let id = 1;
+  srv.stdout.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 1); const j = JSON.parse(l); const w = waiters.get(j.id); if (w) { waiters.delete(j.id); w(j); } } });
+  const rpc = (method, params) => new Promise((res) => { const i = id++; waiters.set(i, res); srv.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i, method, params }) + '\n'); });
+  const tool = async (name, args) => { const r = (await rpc('tools/call', { name, arguments: args || {} })).result; return r; };
+  const txt = (r) => (r.content.find((c) => c.type === 'text') || {}).text;
+  const ctx = await chromium.launchPersistentContext(path.join(ud, 'chrome-profile'), { headless: false, executablePath: process.env.CHROME_BIN || '/usr/bin/google-chrome', args: ['--disable-features=DisableLoadExtensionCommandLineSwitch', `--disable-extensions-except=${ext}`, `--load-extension=${ext}`] });
+  let r = await rpc('initialize', { protocolVersion: '2024-11-05' }); assert.equal(r.result.serverInfo.name, 'clone-to-browser');
+  const list = (await rpc('tools/list')).result.tools; console.log('herramientas:', list.length);
+  let t0 = Date.now(); let tabs; while (Date.now() - t0 < 20000) { const x = await tool('browser_tabs'); if (!x.isError) { tabs = JSON.parse(txt(x)); break; } await new Promise((r) => setTimeout(r, 500)); }
+  assert.ok(tabs, 'la extensión se conecta'); console.log('conectado, pestañas:', tabs.length);
+  const c = JSON.parse(txt(await tool('browser_tab_create', { url: 'http://127.0.0.1:8765/index.html' }))); const T = c.id;
+  const page = txt(await tool('browser_read_page', { tabId: T })); console.log(page.split('\n').slice(0, 12).join('\n'));
+  const refOf = (re) => (page.split('\n').find((l) => re.test(l)).match(/ref_\d+/) || [])[0];
+  await tool('browser_click', { tabId: T, ref: refOf(/Tu nombre|textbox/) }); await tool('browser_type', { tabId: T, text: 'Fran' });
+  await tool('browser_form_input', { tabId: T, ref: refOf(/combobox/), value: 'Dos' });
+  await tool('browser_form_input', { tabId: T, ref: refOf(/checkbox/), value: true });
+  await tool('browser_click', { tabId: T, ref: refOf(/Enviar/) });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(txt(await tool('browser_javascript', { tabId: T, code: "document.getElementById('out').textContent" })), 'Hola Fran Dos true');
+  assert.match(txt(await tool('browser_console', { tabId: T })), /clic-registrado/);
+  assert.match(txt(await tool('browser_network', { tabId: T, urlPattern: 'ping.json' })), /ping\.json/);
+  const shot = await tool('browser_screenshot', { tabId: T }); assert.equal(shot.content[0].type, 'image'); assert.ok(shot.content[0].data.length > 1000); 
+  assert.match(txt(await tool('browser_get_text', { tabId: T })), /Texto de ejemplo/);
+  assert.match(txt(await tool('browser_find', { tabId: T, query: 'Ir a dos' })), /link/);
+  await tool('browser_scroll', { tabId: T, direction: 'down', amount: 5 }); await new Promise((r) => setTimeout(r, 300));
+  assert.ok(Number(txt(await tool('browser_javascript', { tabId: T, code: 'scrollY' }))) > 100, 'scroll');
+  await tool('browser_click', { tabId: T, ref: (txt(await tool('browser_find', { tabId: T, query: 'Ir a dos' })).match(/ref_\d+/) || [])[0] }); await new Promise((r) => setTimeout(r, 1000));
+  assert.match(txt(await tool('browser_get_text', { tabId: T })), /Pagina dos/);
+  const nav = JSON.parse(txt(await tool('browser_navigate', { tabId: T, action: 'back' }))); assert.match(nav.url, /index\.html/);
+  const bad = await tool('browser_navigate', { tabId: T, url: 'chrome://extensions' }); console.log('chrome://:', bad.isError ? 'error controlado' : txt(bad).slice(0, 80));
+  await tool('browser_tab_close', { tabId: T });
+  // seguridad: un origen o token incorrectos se rechazan
+  const net = require('net'); const tryConn = (origin, token) => new Promise((res) => { const sk = net.connect(47821, '127.0.0.1', () => sk.write(`GET /?t=${token} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: ${origin}\r\n\r\n`)); sk.on('data', (d) => { res(String(d).split('\r\n')[0]); sk.destroy(); }); sk.on('error', () => res('error')); });
+  assert.match(await tryConn('https://evil.example', info.token), /403/); assert.match(await tryConn('chrome-extension://' + info.extId, 'mal'), /403/);
+  console.log('E2E NAVEGADOR OK');
+  await ctx.close(); srv.kill(); http.kill(); process.exit(0);
+})().catch((e) => { console.error('FALLÓ', e); process.exit(1); });

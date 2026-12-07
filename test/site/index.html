@@ -1,0 +1,8 @@
+<!doctype html><html><head><title>Pagina de prueba</title></head><body>
+<h1>Hola Clone To</h1><p>Texto de ejemplo para leer.</p>
+<label for="n">Nombre</label><input id="n" placeholder="Tu nombre">
+<select id="s"><option>Uno</option><option>Dos</option></select>
+<input type="checkbox" id="c"> <label for="c">Acepto</label>
+<button id="b" onclick="document.getElementById('out').textContent='Hola '+document.getElementById('n').value+' '+document.getElementById('s').value+' '+document.getElementById('c').checked; console.log('clic-registrado'); fetch('/ping.json')">Enviar</button>
+<div id="out"></div><a href="/dos.html">Ir a dos</a>
+<div style="height:3000px"></div></body></html>

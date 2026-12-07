@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Clone To Browser",
+  "version": "1.0.0",
+  "description": "Permite que tus apps de Claude clonadas con Clone To usen este Chrome (pestañas, lectura de páginas, clics, escritura y capturas).",
+  "minimum_chrome_version": "116",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Clone To Browser"
+  },
+  "permissions": [
+    "debugger",
+    "tabs",
+    "storage",
+    "alarms",
+    "scripting"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "icons": {
+    "128": "icon-128.png"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAhHgL3C3A0Mfuae9xshDr9rA3d0UWkLqVkD+7sh9ZvTN+ifJQprq83NlHxz6tS1CfGE+xthdYqidHgaESjmUziX+0uy7JICqzSv9Hy54jVNRQHGznoflW47BPG7EYqx8e67/dBw7FbP4t5unxgjjK5h+SgmdhehVNMAoQ930DNqziDrPTXP+aYZKd7cG+cJsAYceIsqNb8MrcM1AtduObJs62SMt406ulXcfaLqiDxsDErG3t3iMbcsgxW6GOc/MSlnIIJASn2G0ti7bP/8qU/rfwOzDVyAnwWNVvWliJv8dWJLHScQPi1S+4MkIimZHg0Grc3a8RXtRChJrhbk7ZvwIDAQAB"
+}

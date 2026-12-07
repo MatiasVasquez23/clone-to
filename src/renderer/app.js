@@ -164,6 +164,7 @@ function showMenu(id, anchor) {
   const i = S.list.find((x) => x.id === id); if (!i) return;
   const m = $('#menu'); const mac = S.info.platform === 'darwin';
   m.innerHTML = `${i.kind === 'chrome' ? '' : `<button role="menuitem" data-act="shortcut" data-id="${id}">${ic('link')}${mac ? T('menu.shortcut.mac') : T('menu.shortcut.win')}</button>`}
+    ${i.kind !== 'chrome' && /claude/i.test(i.appName || '') ? `<button role="menuitem" data-act="browser" data-id="${id}">${ic('link')}${T('menu.browser')}</button>` : ''}
     <button role="menuitem" data-act="data" data-id="${id}">${ic('folder')}${T('menu.data')}</button>
     <button role="menuitem" data-act="reveal" data-id="${id}">${ic('reveal')}${T(mac ? 'menu.reveal.mac' : 'menu.reveal.win')}</button>
     <button role="menuitem" data-act="dup" data-id="${id}">${ic('copy')}${T('menu.dup')}</button><div class="sep"></div>
@@ -196,6 +197,21 @@ function loadGuideDlg(dir) {
   d.querySelectorAll('button[data-copy]').forEach((b) => b.addEventListener('click', async () => { await call(api.copyText(b.dataset.copy)); toast(T('guide.copied')); }));
   d.querySelector('button[value=ok]').addEventListener('click', () => d.close());
   d.showModal();
+}
+
+/** Control del navegador: conecta esta app de Claude con tu Chrome (servidor MCP + extensión propios de Clone To). */
+async function browserDlg(id) {
+  const st = await call(api.browserState(id)); if (!st) return;
+  const d = $('#confirm'); const steps = (n) => [T('bc.s1'), T('bc.s2'), T('bc.s3')].slice(0, n).map((x) => `<li>${esc(x)}</li>`).join('');
+  const draw = (s) => {
+    d.innerHTML = `<h3 id="confirmTitle">${esc(T('bc.title'))}</h3><p>${esc(T(s.enabled ? 'bc.on' : 'bc.off'))}</p>${s.enabled ? `<ol style="margin:8px 0 12px 18px;line-height:1.6">${steps(3)}</ol>` : ''}
+      <div class="actions" style="flex-wrap:wrap;gap:8px">${s.enabled ? `<button class="btn" data-copy="${esc(s.extDir)}">${esc(T('bc.copyPath'))}</button><button class="btn" data-copy="chrome://extensions">${esc(T('guide.copyUrl'))}</button><button class="btn" data-bc="off">${esc(T('bc.disable'))}</button>` : `<button class="btn primary" data-bc="on">${esc(T('bc.enable'))}</button>`}<button class="btn" value="ok">${esc(T('guide.done'))}</button></div>`;
+    d.onclose = null;
+    d.querySelectorAll('button[data-copy]').forEach((b) => b.addEventListener('click', async () => { await call(api.copyText(b.dataset.copy)); toast(T('guide.copied')); }));
+    d.querySelectorAll('button[data-bc]').forEach((b) => b.addEventListener('click', async () => { const r = await call(b.dataset.bc === 'on' ? api.browserEnable(id) : api.browserDisable(id)); if (r) { draw(r); toast(T(r.enabled ? 'bc.enabledToast' : 'bc.disabledToast')); } }));
+    d.querySelector('button[value=ok]').addEventListener('click', () => d.close());
+  };
+  draw(st); d.showModal();
 }
 
 /* ---------- drawer: crear / editar ---------- */
@@ -405,6 +421,7 @@ document.addEventListener('click', async (e) => {
         return;
       }
       case 'data': hideMenu(); return void (await call(api.openData(id)));
+      case 'browser': hideMenu(); return void (await browserDlg(id));
       case 'reveal': hideMenu(); return void (await call(api.reveal(id)));
       case 'shortcut': { hideMenu(); toast(T(S.info.platform === 'darwin' ? 'toast.cloningApp' : 'toast.makingShortcut')); await call(api.shortcut(id)); toast(T('toast.shortcutDone')); return void (await refreshList()); }
       case 'dup': { hideMenu(); const n = await call(api.duplicate(id)); S.fresh = n.id; await refreshList(); toast(T('toast.duplicated')); return; }

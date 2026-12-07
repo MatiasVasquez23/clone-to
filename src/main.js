@@ -17,6 +17,7 @@ const winclone = require('./core/winclone');
 const linuxdesktop = require('./core/linuxdesktop');
 const chromeext = require('./core/chromeext');
 const claudeclone = require('./core/claudeclone');
+const browsermcp = require('./core/browsermcp');
 const { createUpdater } = require('./core/updater');
 const i18n = require('./i18n');
 const { t } = i18n;
@@ -430,6 +431,11 @@ function registerIpc() {
     store.update(id, { firstRunUrls: storeUrls(inst.chromeExts) });
     return doLaunch(id);
   });
+  // Control del navegador: servidor MCP + extensión propios de Clone To para una app de Claude clonada.
+  const bmState = (id) => { const i = store.get(id); if (!i) throw new Error(t('main.noInstance')); const d = dirsFor(root(), id); return { inst: i, profile: d.profile, info: browsermcp.prepare(root()) }; };
+  h('browser:state', (id) => { const { profile, info } = bmState(id); return { enabled: browsermcp.isRegistered(profile), extDir: info.extDir, extId: info.extId }; });
+  h('browser:enable', (id) => { const { profile, info } = bmState(id); const file = browsermcp.setRegistered(profile, true, info, process.execPath); logLine(`CONTROL NAVEGADOR activado en ${id}: ${file}`); return { enabled: true, extDir: info.extDir, extId: info.extId }; });
+  h('browser:disable', (id) => { const { profile, info } = bmState(id); browsermcp.setRegistered(profile, false, info, process.execPath); logLine(`CONTROL NAVEGADOR desactivado en ${id}`); return { enabled: false, extDir: info.extDir, extId: info.extId }; });
   h('clip:write', (s) => { clipboard.writeText(String(s || '').slice(0, 1000)); return true; });
   h('inst:launch', (id) => doLaunch(id));
   h('inst:openData', async (id) => { const d = dirsFor(root(), id).base; fs.mkdirSync(d, { recursive: true }); const r = await shell.openPath(d); if (r) throw new Error(r); return true; });
