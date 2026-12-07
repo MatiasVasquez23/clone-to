@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('cloneto', {
   chromeParseId: call('chrome:parseId'),
   openExtensions: call('inst:openExtensions'),
   openData: call('inst:openData'),
+  copyText: call('clip:write'),
   shortcut: call('inst:shortcut'),
   reveal: call('inst:reveal'),
   i18n: call('i18n:get'),

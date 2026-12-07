@@ -105,7 +105,7 @@ async function launchChromeProfile(id) {
   });
   store.update(id, { lastLaunched: Date.now(), firstRunUrls: [] });
   // Chrome no permite cargar extensiones sin empaquetar desde la línea de comandos: se deja la carpeta lista para «Cargar descomprimida».
-  if (needsLoad) { try { clipboard.writeText(loadExt); shell.openPath(loadExt); } catch {} }
+  if (needsLoad) { try { shell.openPath(loadExt); } catch {} }
   return { profile: prof.dir, allInstalled: !missing.length, copyDir: loadExt, needsLoad };
 }
 
@@ -414,6 +414,7 @@ function registerIpc() {
     store.update(id, { firstRunUrls: storeUrls(inst.chromeExts) });
     return doLaunch(id);
   });
+  h('clip:write', (s) => { clipboard.writeText(String(s || '').slice(0, 1000)); return true; });
   h('inst:launch', (id) => doLaunch(id));
   h('inst:openData', async (id) => { const d = dirsFor(root(), id).base; fs.mkdirSync(d, { recursive: true }); const r = await shell.openPath(d); if (r) throw new Error(r); return true; });
   h('inst:reveal', (id) => { const i = store.get(id); const t = (i && (i.macClonePath || i.appPath)) || null; if (t) shell.showItemInFolder(t); return true; });

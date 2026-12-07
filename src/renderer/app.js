@@ -187,6 +187,17 @@ function confirmDlg({ title, body, ok = T('dlg.ok'), danger = false, check = nul
   });
 }
 
+/** Guía para cargar la segunda copia de Claude (Chrome no permite hacerlo por línea de comandos ni desde fuera). */
+function loadGuideDlg(dir) {
+  const d = $('#confirm');
+  d.innerHTML = `<h3 id="confirmTitle">${esc(T('guide.title'))}</h3><ol style="margin:8px 0 12px 18px;line-height:1.6"><li>${esc(T('guide.s1'))}</li><li>${esc(T('guide.s2'))}</li><li>${esc(T('guide.s3'))}</li><li>${esc(T('guide.s4'))}</li></ol>
+    <div class="actions" style="flex-wrap:wrap;gap:8px"><button class="btn" data-copy="chrome://extensions">${esc(T('guide.copyUrl'))}</button><button class="btn" data-copy="${esc(dir)}">${esc(T('guide.copyPath'))}</button><button class="btn primary" value="ok">${esc(T('guide.done'))}</button></div>`;
+  d.onclose = null;
+  d.querySelectorAll('button[data-copy]').forEach((b) => b.addEventListener('click', async () => { await call(api.copyText(b.dataset.copy)); toast(T('guide.copied')); }));
+  d.querySelector('button[value=ok]').addEventListener('click', () => d.close());
+  d.showModal();
+}
+
 /* ---------- drawer: crear / editar ---------- */
 let D = null; // estado del drawer
 async function openDrawer(inst) {
@@ -417,7 +428,7 @@ document.addEventListener('click', async (e) => {
       case 'emoji': D.emoji = D.emoji === t.dataset.v ? '' : t.dataset.v; touch(); return drawDrawer();
       case 'mode': D.mode = t.dataset.v; return drawDrawer();
       case 'logo': { const u = await call(api.pickLogo()); if (!u) return; await loadImg(u); D.logoUrl = u; touch(); return drawDrawer(); }
-      case 'exts': { hideMenu(); if (!inst.chromeProfile) { toast(T('toast.pickProfileFirst')); return openDrawer(inst); } toast(T('toast.extOpening', { name: inst.name })); const rr = await call(api.openExtensions(id)); toast(T(rr && rr.needsLoad ? 'toast.secondLoad' : rr && rr.copyDir ? 'toast.secondOpened' : rr && rr.allInstalled ? 'toast.extInstalled' : 'toast.extOpened')); return void setTimeout(refreshList, 600); }
+      case 'exts': { hideMenu(); if (!inst.chromeProfile) { toast(T('toast.pickProfileFirst')); return openDrawer(inst); } toast(T('toast.extOpening', { name: inst.name })); const rr = await call(api.openExtensions(id)); if (rr && rr.needsLoad) loadGuideDlg(rr.copyDir); else toast(T(rr && rr.copyDir ? 'toast.secondOpened' : rr && rr.allInstalled ? 'toast.extInstalled' : 'toast.extOpened')); return void setTimeout(refreshList, 600); }
       case 'addext': {
         const v = $('#fExtId').value; const eid = await call(api.chromeParseId(v)); D.extErr = '';
         if (!eid) { D.extErr = T('ext.badId'); return drawDrawer(); }
