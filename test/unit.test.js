@@ -407,3 +407,21 @@ test('Chrome: perfiles con correo, extensión por perfil y apertura en un perfil
   w(path.join(ud, 'Local State'), { profile: { info_cache: { Default: { name: 'Personal', user_name: 'yo@ejemplo.com' } } } });
   assert.equal(chromeext.listProfiles(ud).find((p) => p.dir === 'Default').email, 'yo@ejemplo.com');
 });
+
+test('segunda copia de Claude: se adapta y marca el inicio de sesión', () => {
+  const fs = require('fs'); const os = require('os'); const path = require('path');
+  const cc = require('../src/core/claudeclone'); const ce = require('../src/core/chromeext');
+  const src = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-src-')); const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ct-out-')), 'c');
+  fs.mkdirSync(path.join(src, 'assets'));
+  fs.writeFileSync(path.join(src, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'Claude', version: '1.0.1', key: 'K', update_url: 'u', commands: { a: { suggested_key: { default: 'Ctrl+E' } } }, content_scripts: [{ js: ['assets/panel-zoom-keys.ts-loader-x.js'], matches: ['https://claude.ai/*'] }, { js: ['assets/c.js'], matches: ['https://claude.ai/*'] }] }));
+  fs.writeFileSync(path.join(src, 'assets', 'earlyRequests-x.js'), 'x=1;u=`${t.oauth.AUTHORIZE_URL}?${c.toString()}`;chrome.tabs.create({url:u})};');
+  const r = cc.buildSecondCopy(src, out);
+  const m = JSON.parse(fs.readFileSync(path.join(r.dir, 'manifest.json'), 'utf8'));
+  assert.equal(m.key, undefined); assert.equal(m.update_url, undefined); assert.equal(m.commands.a.suggested_key, undefined);
+  assert.ok(!m.content_scripts.some((c) => c.js.some((j) => /panel-zoom/.test(j))));
+  assert.equal(m.content_scripts.at(-1).world, 'MAIN');
+  assert.match(fs.readFileSync(path.join(r.dir, 'assets', 'earlyRequests-x.js'), 'utf8'), /&ct_ext=\$\{chrome\.runtime\.id\}`;chrome\.tabs\.create/);
+  assert.throws(() => cc.buildSecondCopy(src.replace('ct-src-', 'ct-src-') , out) && fs.writeFileSync(path.join(src, 'assets', 'earlyRequests-x.js'), 'nada') || cc.buildSecondCopy(src, out), /cambi/);
+  const spec = ce.buildProfileLaunch({ platform: 'win32', appPath: 'C:\\chrome.exe', profileDir: 'Profile 1', loadExt: 'C:\\x' });
+  assert.ok(spec.args.includes('--load-extension=C:\\x'));
+});

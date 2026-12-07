@@ -107,6 +107,7 @@ let step = 0; const ok = (m) => console.log(`  ✔ ${++step}. ${m}`);
   assert.ok(await page.locator('#extBox .ext-opt.off input').isDisabled());
   assert.equal(await page.locator('#fShort').count(), 0, 'un clon de extensión no ofrece crear accesos directos');
   await page.evaluate(() => { const b = document.querySelector('.d-body'); b.style.maxHeight = '260px'; b.style.overflow = 'auto'; b.scrollTop = 140; });
+  await page.locator('#extBox .ext-opt', { hasText: 'Claude Test Ext' }).scrollIntoViewIfNeeded();
   const topBefore = await page.evaluate(() => document.querySelector('.d-body').scrollTop);
   assert.ok(topBefore > 0, 'la prueba parte con el panel desplazado');
   await page.locator('#extBox .ext-opt', { hasText: 'Claude Test Ext' }).locator('input').check();

@@ -161,10 +161,10 @@ function profileHasExt(userData, profileDir, id) {
  * Abrir Chrome en un perfil que ya tienes (sin carpeta de datos propia): ventana aparte con la sesión y la cuenta de ese perfil.
  * urls: páginas de la tienda de las extensiones que se quieren agregar.
  */
-function buildProfileLaunch({ platform = process.platform, appPath, profileDir, urls = [] }) {
-  const args = [`--profile-directory=${profileDir}`, '--no-default-browser-check', ...urls.filter((u) => /^https:\/\/chromewebstore\.google\.com\/detail\/[a-p]{32}$/.test(u))];
+function buildProfileLaunch({ platform = process.platform, appPath, profileDir, urls = [], loadExt = '' }) {
+  const args = [`--profile-directory=${profileDir}`, '--no-default-browser-check', ...(loadExt ? ['--disable-features=DisableLoadExtensionCommandLineSwitch', `--load-extension=${loadExt}`] : []), ...urls.filter((u) => /^https:\/\/chromewebstore\.google\.com\/detail\/[a-p]{32}$/.test(u))];
   const command = platform === 'darwin' && /\.app\/?$/i.test(appPath) ? path.join(appPath, 'Contents', 'MacOS', 'Google Chrome') : appPath;
   return { command, args };
 }
 
-module.exports = { profileHasExt, buildProfileLaunch, isChromeApp, chromeUserData, listProfiles, readExtensions, parseExtensionId, cleanSelection, chromeArgs, STORE_URL, ID_RE, FLAGS };
+module.exports = { pickVersionDir, profileHasExt, buildProfileLaunch, isChromeApp, chromeUserData, listProfiles, readExtensions, parseExtensionId, cleanSelection, chromeArgs, STORE_URL, ID_RE, FLAGS };

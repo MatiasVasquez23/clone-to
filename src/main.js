@@ -16,6 +16,7 @@ const { findProcs, startTaskbarHelper, msixInfo } = require('./core/winproc');
 const winclone = require('./core/winclone');
 const linuxdesktop = require('./core/linuxdesktop');
 const chromeext = require('./core/chromeext');
+const claudeclone = require('./core/claudeclone');
 const { createUpdater } = require('./core/updater');
 const i18n = require('./i18n');
 const { t } = i18n;
@@ -85,14 +86,21 @@ async function launchChromeProfile(id) {
   const prof = chromeext.listProfiles(ud).find((x) => x.dir === inst.chromeProfile.dir);
   if (!prof) throw new Error(t('main.chromeProfileGone', { name: inst.chromeProfile.name }));
   const missing = (inst.chromeExts || []).filter((e) => !chromeext.profileHasExt(ud, prof.dir, e.id));
-  const spec = chromeext.buildProfileLaunch({ platform: process.platform, appPath: inst.execPath || inst.appPath, profileDir: prof.dir, urls: missing.map((e) => chromeext.STORE_URL(e.id)) });
+  let loadExt = '';
+  if (inst.claudeSecond) {
+    // Segunda copia de Claude (otra cuenta) en el mismo perfil: se regenera desde la extensión instalada y se carga al abrir.
+    const src = chromeext.pickVersionDir(path.join(ud, prof.dir, 'Extensions', claudeclone.ORIGINAL_ID));
+    if (src) { loadExt = claudeclone.buildSecondCopy(src, path.join(root(), 'claude-copies', id)).dir; if (!missing.length) logLine('  copia de Claude lista: ' + loadExt); }
+    else if (!missing.some((e) => e.id === claudeclone.ORIGINAL_ID)) missing.push({ id: claudeclone.ORIGINAL_ID });
+  }
+  const spec = chromeext.buildProfileLaunch({ platform: process.platform, appPath: inst.execPath || inst.appPath, profileDir: prof.dir, urls: missing.map((e) => chromeext.STORE_URL(e.id)), loadExt });
   logLine(`LANZAR ${inst.name} [perfil de Chrome ${prof.dir}] ${spec.args.join(' ').slice(0, 300)}`);
   await new Promise((resolve, reject) => {
     const child = spawn(spec.command, spec.args, { detached: true, stdio: 'ignore' });
     child.once('error', reject); child.once('spawn', () => { child.unref(); resolve(); });
   });
   store.update(id, { lastLaunched: Date.now(), firstRunUrls: [] });
-  return { profile: prof.dir, allInstalled: !missing.length };
+  return { profile: prof.dir, allInstalled: !missing.length, copyDir: loadExt };
 }
 
 async function doLaunch(id) {
@@ -320,7 +328,7 @@ function registerIpc() {
     if (a.chrome) {
       // Clon de Chrome: perfil propio + las extensiones elegidas, que se instalan desde la tienda en el primer arranque.
       const exts = chromeext.cleanSelection(p.extensions);
-      Object.assign(inst, { kind: 'chrome', mode: 'electron', chromeExts: exts, firstRunUrls: storeUrls(exts), chromeProfile: pickChromeProfile(p.chromeProfile) });
+      Object.assign(inst, { kind: 'chrome', mode: 'electron', chromeExts: exts, firstRunUrls: storeUrls(exts), chromeProfile: pickChromeProfile(p.chromeProfile), claudeSecond: !!p.claudeSecond });
     }
     const d = dirsFor(root(), id);
     for (const k of Object.values(d)) fs.mkdirSync(k, { recursive: true });
@@ -343,6 +351,7 @@ function registerIpc() {
     if (cur.kind === 'chrome') {
       patch.mode = 'electron';
       if (p.chromeProfile !== undefined) patch.chromeProfile = pickChromeProfile(p.chromeProfile);
+      if (p.claudeSecond !== undefined) patch.claudeSecond = !!p.claudeSecond;
       if (p.extensions !== undefined) {
         const exts = chromeext.cleanSelection(p.extensions); const had = new Set((cur.chromeExts || []).map((e) => e.id));
         patch.chromeExts = exts;
@@ -395,7 +404,7 @@ function registerIpc() {
     const inst = store.get(id);
     if (!inst) throw new Error(t('main.noInstance'));
     if (inst.kind !== 'chrome') throw new Error(t('main.notChrome'));
-    if (!(inst.chromeExts || []).length) throw new Error(t('main.extNone'));
+    if (!(inst.chromeExts || []).length && !inst.claudeSecond) throw new Error(t('main.extNone'));
     store.update(id, { firstRunUrls: storeUrls(inst.chromeExts) });
     return doLaunch(id);
   });
