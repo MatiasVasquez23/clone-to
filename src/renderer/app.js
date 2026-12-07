@@ -104,7 +104,7 @@ function rowHtml(i) {
     ${i.iconDataUrl ? `<img class="row-icon" src="${i.iconDataUrl}" alt="">` : `<div class="row-icon ph" style="background:${esc(i.color)};color:#10171c">${esc(i.name.charAt(0).toUpperCase())}</div>`}
     <div style="min-width:0"><div class="row-title"><span class="dot" style="background:${esc(i.color)}"></span><span>${esc(i.name)}</span>${i.running ? `<span class="tag live">${T('row.live')}</span>` : ''}</div>
       <div class="row-meta"><span>${esc(i.appName)}</span><span>${mode}</span>${i.kind === 'chrome' ? `<span>${T('ext.count', { n: (i.chromeExts || []).length })}</span>` : ''}<span>${rel(i.lastLaunched)}</span></div></div>
-    <div class="row-actions"><button class="btn primary sm" data-act="launch" data-id="${esc(i.id)}">${ic('play')}${T('row.open')}</button>
+    <div class="row-actions">${i.kind === 'chrome' ? `<button class="btn primary sm" data-act="exts" data-id="${esc(i.id)}">${ic('link')}${T('row.configure')}</button><button class="btn sm" data-act="launch" data-id="${esc(i.id)}">${ic('play')}${T('row.open')}</button>` : `<button class="btn primary sm" data-act="launch" data-id="${esc(i.id)}">${ic('play')}${T('row.open')}</button>`}
       <button class="iconbtn" data-act="edit" data-id="${esc(i.id)}" title="${T('row.edit')}" aria-label="${esc(T('row.editAria', { name: i.name }))}">${ic('edit')}</button>
       <button class="iconbtn" data-act="menu" data-id="${esc(i.id)}" title="${T('row.more')}" aria-label="${esc(T('row.moreAria', { name: i.name }))}" aria-haspopup="menu">${ic('more')}</button></div></div>`;
 }
@@ -163,8 +163,7 @@ function onUpdate(u) { S.upd = u; updBar(); if (S.view === 'settings' && !D) ren
 function showMenu(id, anchor) {
   const i = S.list.find((x) => x.id === id); if (!i) return;
   const m = $('#menu'); const mac = S.info.platform === 'darwin';
-  const exts = i.kind === 'chrome' ? `<button role="menuitem" data-act="exts" data-id="${id}">${ic('link')}${T('menu.exts')}</button>` : '';
-  m.innerHTML = `${exts}${i.kind === 'chrome' ? '' : `<button role="menuitem" data-act="shortcut" data-id="${id}">${ic('link')}${mac ? T('menu.shortcut.mac') : T('menu.shortcut.win')}</button>`}
+  m.innerHTML = `${i.kind === 'chrome' ? '' : `<button role="menuitem" data-act="shortcut" data-id="${id}">${ic('link')}${mac ? T('menu.shortcut.mac') : T('menu.shortcut.win')}</button>`}
     <button role="menuitem" data-act="data" data-id="${id}">${ic('folder')}${T('menu.data')}</button>
     <button role="menuitem" data-act="reveal" data-id="${id}">${ic('reveal')}${T(mac ? 'menu.reveal.mac' : 'menu.reveal.win')}</button>
     <button role="menuitem" data-act="dup" data-id="${id}">${ic('copy')}${T('menu.dup')}</button><div class="sep"></div>
