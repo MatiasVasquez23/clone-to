@@ -230,7 +230,6 @@ module.exports = {
   'ext.second.sub': 'Crea una copia de la extensión de Claude que se carga junto a la original en el mismo perfil, para iniciar sesión con otra cuenta (por ejemplo la del trabajo) a la vez. La copia se actualiza sola cuando se actualiza la original. Ábrela siempre desde «Configurar» o «Abrir» de este clon.',
   'toast.secondOpened': 'Chrome abierto con la segunda copia de Claude. Búscala en el menú de extensiones como «Claude (2)» e inicia sesión con la otra cuenta. Si Chrome ya estaba abierto en ese perfil, ciérralo por completo y vuelve a pulsar «Configurar».',
   'toast.secondLoad': "Falta un paso que Chrome no permite automatizar (solo una vez): en la página de extensiones que se abrió, activa «Modo de desarrollador» (arriba a la derecha), pulsa «Cargar descomprimida» y elige la carpeta que se abrió (su ruta ya está copiada: Ctrl+V). Aparecerá «Claude (2)»; fíjala e inicia sesión con la otra cuenta.",
-  'toast.secondReady': "Listo: «Claude (2)» quedó cargada en este perfil. Fíjala en la barra de Chrome (icono de extensiones) e inicia sesión con la otra cuenta.",
   'toast.extInstalled': 'Chrome abierto en ese perfil. La extensión ya está instalada: ábrela con su icono (en el menú de extensiones) e inicia sesión con la cuenta de ese perfil.',
   'toast.extOpened': 'Listo: en Chrome, pulsa «Agregar a Chrome» en las extensiones que aún no tiene ese perfil.',
   'toast.extHint': 'Abriendo Chrome en ese perfil: en la página de cada extensión pulsa «Agregar a Chrome» si aún no la tiene e inicia sesión con la cuenta que quieras.',

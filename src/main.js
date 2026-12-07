@@ -17,7 +17,6 @@ const winclone = require('./core/winclone');
 const linuxdesktop = require('./core/linuxdesktop');
 const chromeext = require('./core/chromeext');
 const claudeclone = require('./core/claudeclone');
-const chromeload = require('./core/chromeload');
 const { createUpdater } = require('./core/updater');
 const i18n = require('./i18n');
 const { t } = i18n;
@@ -105,16 +104,9 @@ async function launchChromeProfile(id) {
     child.once('error', reject); child.once('spawn', () => { child.unref(); resolve(); });
   });
   store.update(id, { lastLaunched: Date.now(), firstRunUrls: [] });
-  let loaded = false;
-  if (needsLoad) {
-    // Chrome no permite cargar extensiones sin empaquetar desde la línea de comandos: se hace desde su página de extensiones.
-    const r = await chromeload.run({ folder: loadExt, workDir: path.join(app.getPath('userData'), 'automation') });
-    logLine('  carga de la copia de Claude: ' + (r.ok ? 'terminó' : 'falló') + '\n    ' + r.log.replace(/\n/g, '\n    '));
-    for (let i = 0; i < 20 && !loaded; i++) { loaded = chromeext.profileHasUnpacked(ud, prof.dir, loadExt); if (!loaded) await new Promise((r2) => setTimeout(r2, 750)); }
-    logLine('  copia de Claude cargada en el perfil: ' + loaded);
-    if (!loaded) { try { clipboard.writeText(loadExt); shell.openPath(loadExt); } catch {} }
-  }
-  return { profile: prof.dir, allInstalled: !missing.length, copyDir: loadExt, needsLoad: needsLoad && !loaded, loaded: needsLoad && loaded };
+  // Chrome no permite cargar extensiones sin empaquetar desde la línea de comandos: se deja la carpeta lista para «Cargar descomprimida».
+  if (needsLoad) { try { clipboard.writeText(loadExt); shell.openPath(loadExt); } catch {} }
+  return { profile: prof.dir, allInstalled: !missing.length, copyDir: loadExt, needsLoad };
 }
 
 async function doLaunch(id) {

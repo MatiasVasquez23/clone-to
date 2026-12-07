@@ -417,7 +417,7 @@ document.addEventListener('click', async (e) => {
       case 'emoji': D.emoji = D.emoji === t.dataset.v ? '' : t.dataset.v; touch(); return drawDrawer();
       case 'mode': D.mode = t.dataset.v; return drawDrawer();
       case 'logo': { const u = await call(api.pickLogo()); if (!u) return; await loadImg(u); D.logoUrl = u; touch(); return drawDrawer(); }
-      case 'exts': { hideMenu(); if (!inst.chromeProfile) { toast(T('toast.pickProfileFirst')); return openDrawer(inst); } toast(T('toast.extOpening', { name: inst.name })); const rr = await call(api.openExtensions(id)); toast(T(rr && rr.loaded ? 'toast.secondReady' : rr && rr.needsLoad ? 'toast.secondLoad' : rr && rr.copyDir ? 'toast.secondOpened' : rr && rr.allInstalled ? 'toast.extInstalled' : 'toast.extOpened')); return void setTimeout(refreshList, 600); }
+      case 'exts': { hideMenu(); if (!inst.chromeProfile) { toast(T('toast.pickProfileFirst')); return openDrawer(inst); } toast(T('toast.extOpening', { name: inst.name })); const rr = await call(api.openExtensions(id)); toast(T(rr && rr.needsLoad ? 'toast.secondLoad' : rr && rr.copyDir ? 'toast.secondOpened' : rr && rr.allInstalled ? 'toast.extInstalled' : 'toast.extOpened')); return void setTimeout(refreshList, 600); }
       case 'addext': {
         const v = $('#fExtId').value; const eid = await call(api.chromeParseId(v)); D.extErr = '';
         if (!eid) { D.extErr = T('ext.badId'); return drawDrawer(); }
