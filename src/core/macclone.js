@@ -1,7 +1,8 @@
 'use strict';
 /**
  * Clona un .app de macOS en un bundle independiente con su propio icono, nombre e identificador.
- * El ejecutable original se renombra a <exe>.orig y se reemplaza por un wrapper que fija el perfil.
+ * El ejecutable original conserva su nombre (Electron deriva de él y de CFBundleName el nombre de sus «helpers»);
+ * CFBundleExecutable pasa a apuntar a un wrapper «<exe> Launcher» que fija el perfil y ejecuta el original.
  * Resultado: un .app que se abre con doble clic, con su propio Dock/Launchpad y su propia cuenta.
  */
 const fs = require('fs');
@@ -20,7 +21,7 @@ function wrapperScript({ exeName, mode, dirs, extraArgs }) {
   const args = [];
   if (mode === 'electron') args.push(`--user-data-dir=${shq(dirs.profile)}`);
   for (const a of extraArgs || []) args.push(shq(a));
-  lines.push(`exec "$DIR/${exeName}.orig" ${args.join(' ')} "$@"`.replace(/\s+"\$@"$/, ' "$@"'));
+  lines.push(`exec "$DIR/${exeName}" ${args.join(' ')} "$@"`.replace(/\s+"\$@"$/, ' "$@"'));
   return lines.join('\n') + '\n';
 }
 
@@ -64,12 +65,14 @@ function cloneBundle(opts) {
   if (!info.CFBundleExecutable) throw new Error('El Info.plist no declara CFBundleExecutable.');
   const macos = path.join(dest, 'Contents', 'MacOS');
   const exe = path.join(macos, info.CFBundleExecutable);
-  fs.renameSync(exe, exe + '.orig');
-  fs.writeFileSync(exe, wrapperScript({ exeName: info.CFBundleExecutable, mode: opts.mode, dirs: opts.dirs, extraArgs: opts.extraArgs }), { mode: 0o755 });
-  fs.chmodSync(exe, 0o755);
+  const launcherName = `${info.CFBundleExecutable} Launcher`;
+  const launcher = path.join(macos, launcherName);
+  fs.writeFileSync(launcher, wrapperScript({ exeName: info.CFBundleExecutable, mode: opts.mode, dirs: opts.dirs, extraArgs: opts.extraArgs }), { mode: 0o755 });
+  fs.chmodSync(launcher, 0o755);
+  plist.setString(infoPath, 'CFBundleExecutable', launcherName);
 
   plist.setString(infoPath, 'CFBundleIdentifier', `${info.CFBundleIdentifier || 'app'}.cloneto.${opts.id}`);
-  plist.setString(infoPath, 'CFBundleName', safe);
+  // CFBundleName NO se cambia: Electron la usa para localizar «<nombre> Helper.app»; el nombre visible va en CFBundleDisplayName.
   plist.setString(infoPath, 'CFBundleDisplayName', safe);
   // Evita que el actualizador del original sobrescriba o confunda al clon.
   for (const k of ['SUFeedURL']) { try { plist.setString(infoPath, k, 'about:blank'); } catch {} }

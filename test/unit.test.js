@@ -70,11 +70,12 @@ test('Mac: clonar bundle (wrapper, plist, icono) con herramientas simuladas', { 
   const dest = cloneBundle({ appPath: app, destDir: path.join(d, 'out'), name: 'Foo · Work', id: 'zz11', mode: 'electron', dirs, extraArgs: [], iconPng: Buffer.from('png'),
     tools: { copy: (s, t) => fs.cpSync(s, t, { recursive: true, verbatimSymlinks: true }), sign: (a) => calls.push(['sign', a]), icns: (png, out) => { calls.push(['icns', out]); fs.writeFileSync(out, 'icns'); } } });
   assert.ok(dest.endsWith('Foo · Work.app'));
-  const exe = path.join(dest, 'Contents', 'MacOS', 'Foo');
-  assert.ok(fs.existsSync(exe + '.orig')); const w = fs.readFileSync(exe, 'utf8');
-  assert.match(w, /exec "\$DIR\/Foo\.orig" --user-data-dir='.*zz11\/profile'/); assert.ok((fs.statSync(exe).mode & 0o111) !== 0);
-  const k = plist.readKeys(path.join(dest, 'Contents', 'Info.plist'), ['CFBundleIdentifier', 'CFBundleName', 'CFBundleIconFile']);
-  assert.equal(k.CFBundleIdentifier, 'com.foo.app.cloneto.zz11'); assert.equal(k.CFBundleName, 'Foo · Work'); assert.equal(k.CFBundleIconFile, 'foo.icns');
+  const exe = path.join(dest, 'Contents', 'MacOS', 'Foo'); const launcher = path.join(dest, 'Contents', 'MacOS', 'Foo Launcher');
+  assert.equal(fs.readFileSync(exe, 'utf8'), '#!/bin/bash\necho original\n', 'el ejecutable original conserva su nombre (Electron deriva de él los helpers)'); const w = fs.readFileSync(launcher, 'utf8');
+  assert.match(w, /exec "\$DIR\/Foo" --user-data-dir='.*zz11\/profile'/); assert.ok((fs.statSync(launcher).mode & 0o111) !== 0);
+  const k = plist.readKeys(path.join(dest, 'Contents', 'Info.plist'), ['CFBundleIdentifier', 'CFBundleName', 'CFBundleIconFile', 'CFBundleExecutable']);
+  assert.equal(k.CFBundleExecutable, 'Foo Launcher');
+  assert.equal(k.CFBundleIdentifier, 'com.foo.app.cloneto.zz11'); assert.equal(k.CFBundleName, 'Foo', 'CFBundleName no cambia: Electron lo usa para hallar «Foo Helper.app»'); assert.equal(k.CFBundleIconFile, 'foo.icns');
   assert.ok(fs.existsSync(path.join(dest, 'Contents', 'Resources', 'foo.icns'))); assert.deepEqual(calls.map((c) => c[0]), ['icns', 'sign']);
   // el original no se modificó
   assert.equal(fs.readFileSync(path.join(app, 'Contents', 'MacOS', 'Foo'), 'utf8'), '#!/bin/bash\necho original\n');
@@ -84,7 +85,7 @@ test('Mac: el wrapper generado ejecuta de verdad y pasa perfil y argumentos', { 
   fs.writeFileSync(path.join(app, 'Contents', 'MacOS', 'Foo'), '#!/bin/bash\necho "HOME=$HOME ARGS=$@"\n', { mode: 0o755 });
   const dirs = dirsFor(path.join(d, 'data'), 'q1');
   const dest = cloneBundle({ appPath: app, destDir: path.join(d, 'o'), name: 'W', id: 'q1', mode: 'isolated', dirs, extraArgs: ['--x', 'a b'], tools: { copy: (s, t) => fs.cpSync(s, t, { recursive: true }), sign() {}, icns() {} } });
-  const out = require('child_process').execFileSync(path.join(dest, 'Contents', 'MacOS', 'Foo'), ['extra'], { encoding: 'utf8' });
+  const out = require('child_process').execFileSync(path.join(dest, 'Contents', 'MacOS', 'Foo Launcher'), ['extra'], { encoding: 'utf8' });
   assert.ok(out.includes('HOME=' + dirs.home)); assert.ok(out.includes('--x a b extra'));
   assert.ok(fs.existsSync(dirs.profile));
 });
