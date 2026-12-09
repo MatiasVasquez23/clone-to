@@ -458,3 +458,13 @@ test('Mac: con icono propio se quita CFBundleIconName (Assets.car) para que macO
   plist.removeKey(f, 'CFBundleIconName'); const t = fs.readFileSync(f, 'utf8');
   assert.ok(!t.includes('CFBundleIconName')); assert.ok(t.includes('CFBundleIconFile')); plist.removeKey(f, 'NoExiste');
 });
+
+test('launch: «open» de macOS que termina con código 0 es éxito; otro lanzamiento directo que muere enseguida no', async () => {
+  const { launch } = require('../src/core/launcher'); const d = tmp(); const dirs = { profile: path.join(d, 'p') };
+  const ok = await launch({ command: process.execPath, args: ['-e', ''], dirs, via: 'open-clone' }, null, { watchMs: 3000 });
+  assert.equal(ok.exitedEarly, null);
+  const bad = await launch({ command: process.execPath, args: ['-e', ''], dirs, via: 'direct' }, null, { watchMs: 3000 });
+  assert.equal(bad.exitedEarly.code, 0);
+  const fail = await launch({ command: process.execPath, args: ['-e', 'process.exit(3)'], dirs, via: 'open' }, null, { watchMs: 3000 });
+  assert.equal(fail.exitedEarly.code, 3);
+});

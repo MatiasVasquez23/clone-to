@@ -111,6 +111,7 @@ function launch(spec, onExit, { watchMs = 3500 } = {}) {
       if (settled) return;
       settled = true;
       if (spec.via === 'msix') { if (code === 0) resolve({ pid: child.pid, child, exitedEarly: null }); else reject(new Error(t('core.msixFail', { detail: stderr.trim() || t('core.code', { code }) }))); }
+      else if (code === 0 && /^open/.test(spec.via || '')) resolve({ pid: child.pid, child, exitedEarly: null }); // macOS «open» lanza la app y termina enseguida con código 0: es éxito
       else resolve({ pid: child.pid, child, exitedEarly: { code, signal: sig } });
     });
   });
