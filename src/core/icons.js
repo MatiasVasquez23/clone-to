@@ -73,7 +73,23 @@ if($best){ [Convert]::ToBase64String([IO.File]::ReadAllBytes($best)) }`;
 
 const valid = (s) => { const t = (s || '').split(/\r?\n/).pop().trim(); return /^[A-Za-z0-9+/=]{200,}$/.test(t) ? 'data:image/png;base64,' + t : null; };
 
+/** macOS: lee el .icns del paquete .app y lo convierte a PNG con sips en un proceso aparte (nunca puede cerrar la app). */
+function macIcon(appPath, log) {
+  const { execFileSync } = require('child_process'); const os = require('os'); const path = require('path');
+  try {
+    const res = path.join(appPath, 'Contents', 'Resources'); let name = '';
+    try { name = execFileSync('/usr/bin/defaults', ['read', path.join(appPath, 'Contents', 'Info'), 'CFBundleIconFile'], { encoding: 'utf8', timeout: 5000 }).trim(); } catch {}
+    const cands = [name, name + '.icns', 'AppIcon.icns', 'app.icns', 'electron.icns'].filter(Boolean).map((n) => path.join(res, n.endsWith('.icns') ? n : n + '.icns'));
+    let icns = cands.find((f) => fs.existsSync(f));
+    if (!icns && fs.existsSync(res)) { const l = fs.readdirSync(res).filter((f) => f.toLowerCase().endsWith('.icns')); if (l.length) icns = path.join(res, l[0]); }
+    if (!icns) return null;
+    const tmp = path.join(os.tmpdir(), 'cloneto-icon-' + process.pid + '-' + Date.now() + '.png');
+    try { execFileSync('/usr/bin/sips', ['-s', 'format', 'png', '-Z', '256', icns, '--out', tmp], { stdio: 'ignore', timeout: 10000 }); return 'data:image/png;base64,' + fs.readFileSync(tmp).toString('base64'); } finally { try { fs.rmSync(tmp, { force: true }); } catch {} }
+  } catch (e) { log(`ICONO ${appPath}: ${String(e.message || e).slice(0, 200)}`); return null; }
+}
+
 async function extractIcon(a, log = () => {}) {
+  if (process.platform === 'darwin') return a && a.path ? macIcon(a.path, log) : null;
   if (process.platform !== 'win32') return null;
   const attempts = [];
   if (a.msix && a.msix.aumid) {

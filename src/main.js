@@ -313,7 +313,7 @@ function registerIpc() {
     if (!a) return null;
     const hi = await extractIcon(a, logLine);
     if (hi) return hi;
-    if (!a.path) return null;
+    if (!a.path || process.platform === 'darwin') return null; // en macOS getFileIcon puede cerrar la app
     try { const ni = await app.getFileIcon(a.path, { size: 'large' }); return ni.isEmpty() ? null : ni.toDataURL(); } catch { return null; }
   });
   h('log:path', () => path.join(root(), 'launch.log'));
