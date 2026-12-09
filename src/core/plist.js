@@ -32,4 +32,11 @@ function setString(file, key, value) {
   else t = t.replace(/<dict>/, '<dict>\n\t<key>' + key + '</key>\n\t<string>' + esc(value) + '</string>');
   fs.writeFileSync(file, t);
 }
-module.exports = { readKeys, setString };
+/** Quita una clave (con su valor string). Si no existe, no hace nada. */
+function removeKey(file, key) {
+  if (process.platform === 'darwin') { try { execFileSync('plutil', ['-remove', key, file], { stdio: 'ignore' }); return; } catch {} }
+  const t = readPlistText(file);
+  const out = t.replace(new RegExp('\\s*<key>' + key + '</key>\\s*<string>[\\s\\S]*?</string>'), '');
+  if (out !== t) fs.writeFileSync(file, out);
+}
+module.exports = { readKeys, setString, removeKey };

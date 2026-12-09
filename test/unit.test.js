@@ -451,3 +451,10 @@ test('control del navegador: prepara servidor y extensión, registra y desregist
   bm.setRegistered(prof, false, info, 'x'); c = JSON.parse(fs.readFileSync(path.join(prof, 'claude_desktop_config.json'), 'utf8'));
   assert.ok(!bm.isRegistered(prof)); assert.ok(c.mcpServers.otro); assert.equal(c.preferences.a, 1);
 });
+
+test('Mac: con icono propio se quita CFBundleIconName (Assets.car) para que macOS use el .icns del clon', () => {
+  const plist = require('../src/core/plist'); const d = tmp(); const f = path.join(d, 'Info.plist');
+  fs.writeFileSync(f, '<?xml version="1.0"?><plist><dict><key>CFBundleIconName</key><string>Claude</string><key>CFBundleIconFile</key><string>x</string></dict></plist>');
+  plist.removeKey(f, 'CFBundleIconName'); const t = fs.readFileSync(f, 'utf8');
+  assert.ok(!t.includes('CFBundleIconName')); assert.ok(t.includes('CFBundleIconFile')); plist.removeKey(f, 'NoExiste');
+});

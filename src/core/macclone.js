@@ -85,6 +85,8 @@ function cloneBundle(opts) {
     const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'cloneto-icon-'));
     try { tools.icns(opts.iconPng, path.join(res, iconName), tmp); } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
     plist.setString(infoPath, 'CFBundleIconFile', iconName);
+    // Las apps modernas declaran el icono en Assets.car (CFBundleIconName) y macOS lo prefiere al .icns: se quita para que se vea el icono del clon.
+    plist.removeKey(infoPath, 'CFBundleIconName');
   }
   tools.sign(dest);
   return dest;
